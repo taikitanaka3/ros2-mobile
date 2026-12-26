@@ -137,3 +137,19 @@ def test_sync_clock_corrects_the_watchdogs_neutral_too(host) -> None:
 def test_option() -> None:
     assert build_parser().parse_args([]).sync_clock is False
     assert build_parser().parse_args(["--sync-clock"]).sync_clock is True
+
+
+@pytest.mark.parametrize("ppm", [50, -50])
+def test_sync_clock_follows_clocks_that_drift_apart(host, ppm) -> None:
+    node, factory = make(sync_clock=True)
+    for i in range(3600):  # one message a second for an hour
+        send(node, host, "imu", ahead=5000 + round(i * ppm / 1000), period=1000)
+    assert abs(errors(factory)[-1] - (T + host.now)) <= 2
+
+
+def test_sync_clock_is_hardly_moved_by_a_minute_of_late_data(host) -> None:
+    node, factory = make(sync_clock=True)
+    send(node, host, "imu", count=50)
+    send(node, host, "imu", delay=400, count=600)
+    # Sent 400 ms ago; the first 20 ms cannot be told from the clocks' offset.
+    assert abs(errors(factory)[-1] - (T + host.now - 380)) <= 6

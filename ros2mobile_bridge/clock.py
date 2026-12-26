@@ -1,8 +1,8 @@
 """How far the sender's clock is from the host's.
 
 Every message gives ``host time at reception - its time``: the clock offset plus
-the delay. The smallest of the first moments of a connection is the estimate, so
-late data and old timestamps (a cached GPS fix) do not move it.
+the delay. The smallest one is the estimate, so late data and old timestamps (a
+cached GPS fix) hardly move it. It may grow slowly, to follow clocks that drift.
 """
 
 from __future__ import annotations
@@ -15,10 +15,12 @@ from .transform import MAX_TIMESTAMP_MS
 
 # A time older by more than this means that a clock was set back.
 CLOCK_REWIND_MS = 2000
-# The estimate is fixed after this long and this many messages.
+# The estimate is good enough to report after this long and this many messages.
 ESTIMATE_S = 1.0
 ESTIMATE_SAMPLES = 5
 WARN_OFFSET_MS = 1000
+# Two clocks drift apart by less than this: 0.1 ms per second.
+MAX_DRIFT = 1e-4
 # The host's wall clock moving this much against the monotonic one was set.
 HOST_STEP_S = 1.0
 
@@ -34,7 +36,7 @@ class SenderClock:
 
     def reset(self) -> None:
         """A new sender: its own clock, and its own warning."""
-        self._offset_ms: int | None = None  # host - sender
+        self._offset_ms: float | None = None  # host - sender
         self._corrected.clear()
         self._warned = False
 
@@ -49,10 +51,13 @@ class SenderClock:
             or abs((wall - now) - self._host_skew) > HOST_STEP_S
         ):
             self._offset_ms, self._samples, self._fixed = sample, 0, False
-            self._since, self._host_skew = now, wall - now
+            self._since = self._seen = now
+            self._host_skew = wall - now
+        drift = (now - self._seen) * 1000 * MAX_DRIFT
+        self._seen = now
+        self._offset_ms = min(self._offset_ms + drift, sample)
         if self._fixed:
             return
-        self._offset_ms = min(self._offset_ms, sample)
         self._samples += 1
         if self._samples >= ESTIMATE_SAMPLES and now - self._since >= ESTIMATE_S:
             self._fixed = True
@@ -79,8 +84,8 @@ class SenderClock:
         header = message.get("header")
         if self._offset_ms is None or not header:
             return message
-        stamp = header["stamp_ms"] + self._offset_ms
-        # The estimate still improves at first: never step a stream back for that.
+        stamp = header["stamp_ms"] + round(self._offset_ms)
+        # The estimate keeps improving: never step a stream back for that.
         last = self._corrected.get(stream, stamp)
         if 0 < last - stamp <= CLOCK_REWIND_MS:
             stamp = last
