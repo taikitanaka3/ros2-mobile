@@ -27,16 +27,10 @@
       "maximum": 600000
     },
     "qos_profile": {
-      "type": "string",
-      "enum": [
-        "best_effort",
-        "reliable"
-      ]
+      "description": "Accepted and ignored: QoS is set on the host."
     },
     "queue_depth": {
-      "type": "integer",
-      "minimum": 1,
-      "maximum": 1000
+      "description": "Accepted and ignored: QoS is set on the host."
     },
     "magnetic_field_ut": {
       "type": "object",

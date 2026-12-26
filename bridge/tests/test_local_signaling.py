@@ -87,18 +87,20 @@ def test_repeated_failures_are_limited(server: Any) -> None:
     wrong = _offer(key=generate_key())
     for _ in range(MAX_FAILURES_PER_WINDOW):
         assert _call(server, "/offer", wrong)[0] == 403
-    status, headers, _ = _call(server, "/offer", _offer())
+    status, headers, _ = _call(server, "/offer", wrong)
     assert status == 429
     assert int(headers["Retry-After"]) > 0
+    assert _call(server, "/offer", _offer())[0] == 200
 
 
 def test_rate_window_resets() -> None:
     limiter = RateLimiter()
     for _ in range(MAX_FAILURES_PER_WINDOW):
         limiter.failed("a", 0.0)
-    assert limiter.admit("a", 1.0) is not None
-    assert limiter.admit("b", 1.0) is None
-    assert limiter.admit("a", 61.0) is None
+    assert limiter.failed("a", 1.0) is not None
+    assert limiter.failed("b", 1.0) is None
+    assert limiter.admit("a", 1.0) is None  # failures do not use up offers
+    assert limiter.failed("a", 61.0) is None
 
 
 def test_short_key_is_rejected() -> None:

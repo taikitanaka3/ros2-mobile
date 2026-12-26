@@ -56,17 +56,18 @@ def test_publishers_are_created_on_demand_per_type() -> None:
     assert [len(p.messages) for p in factory.publishers.values()] == [2, 1]
 
 
-def test_qos_overrides_apply_and_publishers_are_reused() -> None:
-    send, factory = _bridge()
-    reliable = {"qos_profile": "reliable", "queue_depth": 3}
-    default = {"qos_profile": "best_effort", "queue_depth": 10}
+def test_the_host_sets_qos() -> None:
+    factory = FakePublisherFactory()
+    node = BridgeNode(
+        factory,
+        {"camera": "/cam/image_raw"},
+        default_qos_profile="reliable",
+        default_queue_size=3,
+    )
 
-    for overrides in (default, reliable, default, reliable):
-        send(_payload("jpeg", **overrides))
+    for overrides in ({}, {"qos_profile": "best_effort", "queue_depth": 10}):
+        node.handle("camera", _payload("jpeg", **overrides))
 
-    topic = "/cam/image_raw/compressed"
-    message_type = "sensor_msgs/msg/CompressedImage"
     assert factory.created == [
-        (topic, message_type, "best_effort", 10),
-        (topic, message_type, "reliable", 3),
+        ("/cam/image_raw/compressed", "sensor_msgs/msg/CompressedImage", "reliable", 3)
     ]

@@ -1,7 +1,8 @@
 """Signaling served by the bridge itself, so nothing leaves the local network.
 
-``POST /offer`` takes ``{"sdp", "mac"}`` and responds with the answer in the same
-form. It is reachable from the LAN, so every offer must carry a valid HMAC.
+``POST /offer`` takes ``{"sdp", "mac"}`` as ``application/json`` and responds with
+the answer in the same form. It is reachable from the LAN, so every offer must
+carry a valid HMAC and connections are limited in number and duration.
 """
 
 from __future__ import annotations
@@ -30,13 +31,17 @@ from .webrtc import (
 DEFAULT_SIGNAL_HOST = "0.0.0.0"
 DEFAULT_SIGNAL_PORT = 8787
 MAX_BODY_BYTES = 64 * 1024
-# Per client address and minute.
+# Per client address and minute: authentic offers, and everything rejected.
 MAX_OFFERS_PER_WINDOW = 30
 MAX_FAILURES_PER_WINDOW = 10
 RATE_WINDOW_S = 60.0
 _MAX_TRACKED_CLIENTS = 1000
 _ANSWER_TIMEOUT_S = 20.0
 _SOCKET_TIMEOUT_S = 10.0
+# The whole request must have arrived by then; answering it takes what it takes.
+REQUEST_DEADLINE_S = 10.0
+# Connections handled at once; further ones are closed unread.
+MAX_CONNECTIONS = 16
 
 
 def generate_key() -> str:
@@ -59,41 +64,73 @@ def lan_addresses() -> list[str]:
 
 
 class RateLimiter:
-    """Fixed-window counters per client."""
+    """Fixed-window counters per client.
+
+    Failures are counted apart from offers, so that they never cause an
+    authentic offer to be refused.
+    """
 
     def __init__(self) -> None:
         self._lock = threading.Lock()
         self._windows: dict[str, list[float]] = {}  # client -> [start, offers, failures]
 
-    def _window(self, client: str, now: float) -> list[float]:
-        window = self._windows.get(client)
-        if window is None or now - window[0] >= RATE_WINDOW_S:
-            if len(self._windows) >= _MAX_TRACKED_CLIENTS:
-                self._windows.clear()
-            window = self._windows[client] = [now, 0, 0]
-        return window
-
-    def admit(self, client: str, now: float) -> int | None:
-        """Count an offer. Returns seconds to wait when over a limit."""
+    def _count(self, client: str, now: float, index: int, limit: int) -> int | None:
         with self._lock:
-            window = self._window(client, now)
-            window[1] += 1
-            if window[1] > MAX_OFFERS_PER_WINDOW or window[2] >= MAX_FAILURES_PER_WINDOW:
+            window = self._windows.get(client)
+            if window is None or now - window[0] >= RATE_WINDOW_S:
+                if len(self._windows) >= _MAX_TRACKED_CLIENTS:
+                    self._windows.clear()
+                window = self._windows[client] = [now, 0, 0]
+            window[index] += 1
+            if window[index] > limit:
                 return max(1, int(window[0] + RATE_WINDOW_S - now) + 1)
             return None
 
-    def failed(self, client: str, now: float) -> None:
-        with self._lock:
-            self._window(client, now)[2] += 1
+    def admit(self, client: str, now: float) -> int | None:
+        """Count an authentic offer. Returns seconds to wait when over the limit."""
+        return self._count(client, now, 1, MAX_OFFERS_PER_WINDOW)
+
+    def failed(self, client: str, now: float) -> int | None:
+        """Count a rejected request. Returns seconds to wait when over the limit."""
+        return self._count(client, now, 2, MAX_FAILURES_PER_WINDOW)
 
 
 class _Server(ThreadingHTTPServer):
     daemon_threads = True
     receiver: "LocalWebRtcReceiver"
 
+    def __init__(self, *args: Any) -> None:
+        self._slots = threading.BoundedSemaphore(MAX_CONNECTIONS)
+        super().__init__(*args)
+
+    def process_request(self, request: Any, client_address: Any) -> None:
+        if not self._slots.acquire(blocking=False):
+            self.shutdown_request(request)
+            return
+        try:
+            super().process_request(request, client_address)
+        except Exception:
+            self._slots.release()  # no thread was started
+            raise
+
+    def process_request_thread(self, request: Any, client_address: Any) -> None:
+        try:
+            super().process_request_thread(request, client_address)
+        finally:
+            self._slots.release()
+
+    def handle_error(self, request: Any, client_address: Any) -> None:
+        self.receiver._logger.debug("HTTP request failed", exc_info=True)
+
 
 class _Server6(_Server):
     address_family = socket.AF_INET6
+
+
+def _limited(wait: int | None) -> tuple[int, Any, dict[str, str]] | None:
+    if wait is None:
+        return None
+    return 429, {"error": "Too many attempts"}, {"Retry-After": str(wait)}
 
 
 class _Handler(BaseHTTPRequestHandler):
@@ -101,6 +138,35 @@ class _Handler(BaseHTTPRequestHandler):
     server_version = "ros2mobile-bridge"
     sys_version = ""
     timeout = _SOCKET_TIMEOUT_S
+
+    def setup(self) -> None:
+        super().setup()
+        # ``timeout`` restarts with every byte, so it cannot bound a request.
+        self._deadline = threading.Timer(REQUEST_DEADLINE_S, self._abort)
+        self._deadline.daemon = True
+        self._deadline.start()
+
+    def finish(self) -> None:
+        self._deadline.cancel()
+        super().finish()
+
+    def _abort(self) -> None:
+        try:
+            self.connection.shutdown(socket.SHUT_RDWR)  # ends a blocked read
+        except OSError:
+            pass
+
+    def _read(self, length: int) -> bytes:
+        data = self.rfile.read(length)
+        self._deadline.cancel()
+        return data
+
+    def _refuse(self, status: int, error: str) -> None:
+        """Reply without processing, after reading a body of acceptable size."""
+        length = self.headers.get("Content-Length", "")
+        if length.isdecimal() and int(length) <= MAX_BODY_BYTES:
+            self._read(int(length))  # closing on unread data can lose the reply
+        self._reply(status, {"error": error})
 
     def log_message(self, format: str, *args: Any) -> None:
         self.server.receiver._logger.debug("HTTP " + format, *args)
@@ -134,8 +200,17 @@ class _Handler(BaseHTTPRequestHandler):
         if self.path != "/offer":
             self._reply(404, {"error": "Not found"})
             return
+        allowed = self.server.receiver.allow_origin
+        # Browsers send Origin with every cross-origin POST; other clients need not.
+        if allowed != "*" and self.headers.get("Origin") not in (None, allowed):
+            self._refuse(403, "Origin not allowed")
+            return
+        # A page cannot send this type to another origin without a preflight.
+        if self.headers.get_content_type() != "application/json":
+            self._refuse(415, "Content-Type must be application/json")
+            return
         status, body, headers = self.server.receiver.handle_offer(
-            self.client_address[0], self.headers.get("Content-Length"), self.rfile.read
+            self.client_address[0], self.headers.get("Content-Length"), self._read
         )
         self._reply(status, body, headers)
 
@@ -197,9 +272,14 @@ class LocalWebRtcReceiver(WebRtcReceiver):
     ) -> tuple[int, Any, dict[str, str]]:
         """Return status, JSON body and extra headers for one ``POST /offer``."""
         now = time.monotonic()
-        wait = self._limiter.admit(client, now)
-        if wait is not None:
-            return 429, {"error": "Too many attempts"}, {"Retry-After": str(wait)}
+
+        def rejected(status: int, error: str) -> tuple[int, Any, dict[str, str]]:
+            return _limited(self._limiter.failed(client, now)) or (
+                status,
+                {"error": error},
+                {},
+            )
+
         try:
             length = int(content_length or "")
         except ValueError:
@@ -213,15 +293,17 @@ class LocalWebRtcReceiver(WebRtcReceiver):
                 raise ValueError("not an SDP")
             sdp.encode("utf-8")  # lone surrogates cannot be signed
         except (ValueError, TypeError, KeyError, RecursionError):
-            return 400, {"error": "Expected a JSON body with sdp and mac"}, {}
+            return rejected(400, "Expected a JSON body with sdp and mac")
         try:
             self._guard.check(sdp, mac)
         except WrongKey:
-            self._limiter.failed(client, now)
             self._warn(f"Rejected an offer with a wrong key from {client}")
-            return 403, {"error": "Wrong key"}, {}
+            return rejected(403, "Wrong key")
         except ReplayedOffer:
-            return 409, {"error": "Offer was already used"}, {}
+            return rejected(409, "Offer was already used")
+        over_limit = _limited(self._limiter.admit(client, now))
+        if over_limit:
+            return over_limit
         if self._loop is None:
             return 503, {"error": "Not ready"}, {}
         with self._offer_lock:

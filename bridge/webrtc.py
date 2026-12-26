@@ -196,7 +196,9 @@ class WebRtcReceiver(abc.ABC):
         self._on_disconnect = on_disconnect
         self._ice_servers = list(ice_servers)
         self._logger = logger or LOGGER
-        self._peer: Any = None
+        self._peer: Any = None  # the connection in use
+        self._pending: Any = None  # answered, not connected yet
+        self._closing: set[asyncio.Future[None]] = set()
         self._thread: threading.Thread | None = None
         self._loop: asyncio.AbstractEventLoop | None = None
         self._task: asyncio.Task[None] | None = None
@@ -273,15 +275,33 @@ class WebRtcReceiver(abc.ABC):
         """Called when the current peer connects or goes away."""
 
     async def _close_peer(self) -> None:
-        peer, self._peer = self._peer, None
+        """Close the current connection and any that is being set up."""
+        peers = (self._pending, self._peer)
+        self._pending = self._peer = None
         self._set_connected(False)
-        # Before a replacement can send anything.
         self._on_disconnect()
-        if peer is not None:
-            await peer.close()
+        for peer in peers:
+            if peer is not None:
+                await peer.close()
+
+    def _promote(self, peer: Any) -> None:
+        """Make a pending connection, now proven alive, the current one."""
+        if peer is not self._pending:
+            return
+        old, self._peer, self._pending = self._peer, peer, None
+        if old is not None:
+            # Before the new connection can send anything.
+            self._on_disconnect()
+            closing = asyncio.ensure_future(old.close())
+            self._closing.add(closing)
+            closing.add_done_callback(self._closing.discard)
 
     async def _create_answer(self, offer_sdp: str) -> str:
-        """Replace the current peer with one that answers ``offer_sdp``."""
+        """Answer ``offer_sdp``. The connection replaces the current one when up.
+
+        Until then the current one stays: a replayed offer, whose sender never
+        connects, cannot cut it off.
+        """
         from aiortc import (
             RTCConfiguration,
             RTCIceServer,
@@ -289,7 +309,9 @@ class WebRtcReceiver(abc.ABC):
             RTCSessionDescription,
         )
 
-        await self._close_peer()
+        superseded, self._pending = self._pending, None
+        if superseded is not None:
+            await superseded.close()
         # An empty list (not None) disables aiortc's default STUN server.
         peer = RTCPeerConnection(
             RTCConfiguration(
@@ -301,11 +323,12 @@ class WebRtcReceiver(abc.ABC):
                 ]
             )
         )
-        self._peer = peer
+        self._pending = peer
 
         @peer.on("datachannel")
         def on_datachannel(channel: Any) -> None:
             self._logger.info("DataChannel open label=%s", channel.label)
+            self._promote(peer)
 
             @channel.on("message")
             def on_message(message: Any) -> None:
@@ -322,18 +345,28 @@ class WebRtcReceiver(abc.ABC):
         @peer.on("connectionstatechange")
         async def on_state_change() -> None:
             self._logger.info("WebRTC connection state: %s", peer.connectionState)
+            if peer.connectionState == "connected":
+                self._promote(peer)
             if peer is self._peer:
                 self._set_connected(peer.connectionState == "connected")
                 if peer.connectionState in ("failed", "closed"):
                     self._on_disconnect()
             if peer.connectionState == "failed":
+                if peer is self._pending:
+                    self._pending = None
                 await peer.close()
 
-        await peer.setRemoteDescription(
-            RTCSessionDescription(sdp=offer_sdp, type="offer")
-        )
-        # aiortc gathers all ICE candidates before setLocalDescription returns.
-        await peer.setLocalDescription(await peer.createAnswer())
+        try:
+            await peer.setRemoteDescription(
+                RTCSessionDescription(sdp=offer_sdp, type="offer")
+            )
+            # aiortc gathers all ICE candidates before setLocalDescription returns.
+            await peer.setLocalDescription(await peer.createAnswer())
+        except BaseException:
+            if peer is self._pending:
+                self._pending = None
+            await peer.close()
+            raise
         return peer.localDescription.sdp
 
 

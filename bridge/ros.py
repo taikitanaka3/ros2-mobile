@@ -94,14 +94,10 @@ class RosPublisherFactoryAdapter:
         self,
         node: Any,
         message_type_map: Mapping[str, Any],
-        queue_size: int,
-        default_qos: str,
         rclpy_qos: Any | None,
     ) -> None:
         self._node = node
         self._message_type_map = dict(message_type_map)
-        self._queue_size = queue_size
-        self._default_qos = default_qos
         self._rclpy_qos = rclpy_qos
 
     def create_publisher(
@@ -109,19 +105,13 @@ class RosPublisherFactoryAdapter:
         topic: str,
         message_type: str,
         *,
-        qos_profile: str | None = None,
-        queue_size: int | None = None,
+        qos_profile: str,
+        queue_size: int,
     ) -> _RosPublisherAdapter:
         message_class = self._message_type_map.get(message_type)
         if message_class is None:
             raise ValueError(f"Unsupported ROS message type: {message_type}")
-        requested_qos = (qos_profile or self._default_qos).strip().lower()
-        requested_queue_size = queue_size or self._queue_size
-        if requested_queue_size <= 0:
-            raise ValueError("queue_size must be > 0")
-        qos_obj = _build_ros_qos_profile(
-            self._rclpy_qos, requested_qos, requested_queue_size
-        )
+        qos_obj = _build_ros_qos_profile(self._rclpy_qos, qos_profile, queue_size)
         publisher = self._node.create_publisher(message_class, topic, qos_obj)
         return _RosPublisherAdapter(publisher, message_class)
 

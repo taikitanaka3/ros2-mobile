@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import logging
 import time
-from dataclasses import dataclass
 from typing import Any, Mapping, Protocol
 
 from .joy_watchdog import DEFAULT_JOY_TIMEOUT_S, JoyWatchdog
@@ -31,7 +30,6 @@ DEFAULT_TOPICS: Mapping[str, str] = {
     **{stream: f"/ros2mobile/{stream}" for stream in ROS_MESSAGE_TYPES},
     **{stream: f"/ros2mobile/{stream}/image_raw" for stream in CAMERA_STREAMS},
 }
-QOS_PROFILES = {"best_effort", "reliable"}
 DEFAULT_QOS_PROFILE = "best_effort"
 DEFAULT_QUEUE_SIZE = 10
 # How many seconds must pass before the same stream logs another error.
@@ -50,18 +48,11 @@ class RosPublisherFactory(Protocol):
     ) -> RosPublisher: ...
 
 
-@dataclass(frozen=True)
-class RouteState:
-    ros_topic: str
-    publisher: RosPublisher | None  # None for camera streams (created lazily)
-    qos_profile: str
-    queue_size: int
-
-
 class BridgeNode:
     """Publishes ``(stream, payload)`` pairs as ROS message dicts.
 
     Call it from one thread. ``topics`` maps each enabled stream to its ROS topic.
+    QoS is set here by the host; messages cannot change it.
     """
 
     def __init__(
@@ -76,35 +67,20 @@ class BridgeNode:
         logger: logging.Logger | None = None,
     ) -> None:
         self._publisher_factory = publisher_factory
+        self._topics = dict(topics)
+        self._qos_profile = default_qos_profile
+        self._queue_size = default_queue_size
         self._logger = logger or logging.getLogger(__name__)
         self._error_log_cooldown_s = error_log_cooldown_s
         self._last_error_log: dict[str, float] = {}
         self._joy_watchdog = JoyWatchdog(
             lambda payload: self._publish("joy", payload), joy_timeout_s
         )
-        self._routes: dict[str, RouteState] = {}
-        # (stream, message_type, qos, depth) -> publisher, for camera streams
-        self._camera_publishers: dict[tuple[str, str, str, int], RosPublisher] = {}
-        for stream, ros_topic in topics.items():
-            publisher = (
-                None
-                if stream in CAMERA_STREAMS
-                else publisher_factory.create_publisher(
-                    ros_topic,
-                    ROS_MESSAGE_TYPES[stream],
-                    qos_profile=default_qos_profile,
-                    queue_size=default_queue_size,
-                )
-            )
-            self._routes[stream] = RouteState(
-                ros_topic, publisher, default_qos_profile, default_queue_size
-            )
-            self._logger.info(
-                "Route stream=%s ros=%s type=%s",
-                stream,
-                ros_topic,
-                ROS_MESSAGE_TYPES[stream],
-            )
+        # (stream, compressed image) -> publisher, so at most two per stream
+        self._publishers: dict[tuple[str, bool], RosPublisher] = {}
+        for stream in self._topics:
+            if stream not in CAMERA_STREAMS:
+                self._publisher(stream, compressed=False)
 
     def handle(self, stream: str, payload: Mapping[str, Any]) -> None:
         """Publish one received payload. Never raises for a bad one."""
@@ -116,44 +92,12 @@ class BridgeNode:
         self._joy_watchdog.reset()
 
     def _publish(self, stream: str, payload: Mapping[str, Any]) -> bool:
-        route = self._routes.get(stream)
-        if route is None:
+        if stream not in self._topics:
             return False  # not enabled
         try:
-            requested_qos = _parse_qos_profile(
-                payload.get("qos_profile"), route.qos_profile
-            )
-            requested_queue = _parse_queue_size(
-                payload.get("queue_depth"), route.queue_size
-            )
-            if (requested_qos, requested_queue) != (
-                route.qos_profile,
-                route.queue_size,
-            ):
-                publisher = None  # camera publishers are cached by QoS
-                if route.publisher is not None:
-                    publisher = self._publisher_factory.create_publisher(
-                        route.ros_topic,
-                        ROS_MESSAGE_TYPES[stream],
-                        qos_profile=requested_qos,
-                        queue_size=requested_queue,
-                    )
-                route = RouteState(
-                    route.ros_topic, publisher, requested_qos, requested_queue
-                )
-                self._routes[stream] = route
-                self._logger.info(
-                    "Updated route qos stream=%s qos=%s depth=%s",
-                    stream,
-                    requested_qos,
-                    requested_queue,
-                )
-
             message = validate_and_transform(stream, payload)
-            publisher = route.publisher or self._camera_publisher(
-                stream, route, message
-            )
-            publisher.publish(message)
+            compressed = stream in CAMERA_STREAMS and "format" in message
+            self._publisher(stream, compressed=compressed).publish(message)
             return True
         except Exception as exc:
             now = time.monotonic()
@@ -163,47 +107,23 @@ class BridgeNode:
                 self._logger.warning("Could not publish stream=%s: %s", stream, exc)
             return False
 
-    def _camera_publisher(
-        self, stream: str, route: RouteState, message: Mapping[str, Any]
-    ) -> RosPublisher:
-        compressed = "format" in message
-        message_type = (
-            COMPRESSED_IMAGE_TYPE if compressed else ROS_MESSAGE_TYPES[stream]
-        )
-        key = (stream, message_type, route.qos_profile, route.queue_size)
-        publisher = self._camera_publishers.get(key)
+    def _publisher(self, stream: str, *, compressed: bool) -> RosPublisher:
+        publisher = self._publishers.get((stream, compressed))
         if publisher is None:
-            # image_transport convention: <base topic>/compressed
-            ros_topic = route.ros_topic + (
-                COMPRESSED_TOPIC_SUFFIX if compressed else ""
-            )
+            ros_topic = self._topics[stream]
+            message_type = ROS_MESSAGE_TYPES[stream]
+            if compressed:
+                # image_transport convention: <base topic>/compressed
+                ros_topic += COMPRESSED_TOPIC_SUFFIX
+                message_type = COMPRESSED_IMAGE_TYPE
             publisher = self._publisher_factory.create_publisher(
                 ros_topic,
                 message_type,
-                qos_profile=route.qos_profile,
-                queue_size=route.queue_size,
+                qos_profile=self._qos_profile,
+                queue_size=self._queue_size,
             )
-            self._camera_publishers[key] = publisher
+            self._publishers[stream, compressed] = publisher
             self._logger.info(
-                "Camera publisher stream=%s ros=%s type=%s",
-                stream,
-                ros_topic,
-                message_type,
+                "Publisher stream=%s ros=%s type=%s", stream, ros_topic, message_type
             )
         return publisher
-
-
-def _parse_qos_profile(value: Any, default: str) -> str:
-    if value is None:
-        return default
-    if value not in QOS_PROFILES:
-        raise ValueError(f"Unsupported qos_profile: {value!r}")
-    return value
-
-
-def _parse_queue_size(value: Any, default: int) -> int:
-    if value is None:
-        return default
-    if isinstance(value, bool) or not isinstance(value, int) or value <= 0:
-        raise ValueError(f"queue_depth must be a positive integer, got {value!r}")
-    return value

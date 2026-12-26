@@ -6,6 +6,7 @@ import logging
 import math
 import os
 import sys
+import urllib.parse
 from typing import Any, Sequence
 
 from .joy_watchdog import DEFAULT_JOY_TIMEOUT_S
@@ -126,8 +127,10 @@ def build_parser() -> argparse.ArgumentParser:
     )
     local.add_argument(
         "--allow-origin",
-        default="*",
-        help="CORS origin allowed to call the signaling server (default: any).",
+        help=(
+            "web origin allowed to call the signaling server, or * for any "
+            "(default: that of --app-url, else any)."
+        ),
     )
     parser.add_argument(
         "--signaling-url",
@@ -185,7 +188,7 @@ def build_parser() -> argparse.ArgumentParser:
         "--default-qos",
         default="best_effort",
         choices=("best_effort", "reliable"),
-        help="Default ROS publisher reliability profile when payload does not override qos_profile.",
+        help="ROS publisher reliability.",
     )
     parser.add_argument(
         "--log-level",
@@ -249,6 +252,22 @@ def _webrtc_ice_servers(
     return servers
 
 
+def _origin(url: str) -> str:
+    """The Origin header a browser sends for a page at ``url``."""
+    parts = urllib.parse.urlsplit(url)
+    host = parts.hostname or ""
+    if ":" in host:
+        host = f"[{host}]"
+    default_port = {"http": 80, "https": 443}.get(parts.scheme)
+    port = "" if parts.port in (None, default_port) else f":{parts.port}"
+    return f"{parts.scheme}://{host}{port}"
+
+
+def _allowed_origin(args: argparse.Namespace) -> str:
+    url = args.allow_origin or args.app_url or "*"
+    return url if url == "*" else _origin(url)
+
+
 def _print_qr(text: str) -> None:
     try:
         segno = importlib.import_module("segno")
@@ -270,7 +289,7 @@ def _create_local_receiver(
         on_disconnect=node.release,
         host=args.signal_host,
         port=args.signal_port,
-        allow_origin=args.allow_origin,
+        allow_origin=_allowed_origin(args),
         ice_servers=_webrtc_ice_servers(args, ()),
         logger=LOGGER,
     )
@@ -352,9 +371,9 @@ def run(argv: Sequence[str] | None = None) -> int:
             parser.error(f"--topic {stream}=... but --only leaves {stream} out")
         topics[stream] = topic
 
-    for name in ("signaling_url", "app_url"):
+    for name in ("signaling_url", "app_url", "allow_origin"):
         url = getattr(args, name)
-        if url and not url.startswith(("http://", "https://")):
+        if url and url != "*" and not url.startswith(("http://", "https://")):
             flag = "--" + name.replace("_", "-")
             parser.error(f"{flag} must start with http:// or https://")
     if args.signaling_url:
@@ -417,13 +436,7 @@ def run(argv: Sequence[str] | None = None) -> int:
             external_shutdown_exception = None
         ros_node = rclpy.create_node(args.ros_node_name)
         node = BridgeNode(
-            RosPublisherFactoryAdapter(
-                ros_node,
-                message_type_map,
-                args.queue_size,
-                args.default_qos,
-                rclpy_qos,
-            ),
+            RosPublisherFactoryAdapter(ros_node, message_type_map, rclpy_qos),
             topics,
             default_qos_profile=args.default_qos,
             default_queue_size=args.queue_size,

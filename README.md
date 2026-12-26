@@ -40,7 +40,9 @@ container needs host networking.
 
 The bridge listens for signaling on port 8787 of **every interface**, so anyone on
 the network can reach it. Offers without a valid HMAC of the key are rejected and
-failures are rate limited. The key (also inside the link and QR code) lets its
+failures are rate limited, without locking out a holder of the key. At most 16
+connections are handled at once, and a request must arrive within 10 s. A new
+connection replaces the current one once it is up. The key (also inside the link and QR code) lets its
 holder publish to these topics, including `joy`. It is printed on the terminal,
 so it also ends up in captured output such as `docker logs`.
 
@@ -50,7 +52,10 @@ so it also ends up in captured output such as `docker logs`.
 | `--key KEY` | Fixed key, 26-128 letters/digits (also `ROS2MOBILE_KEY`); generated when omitted |
 | `--signal-host HOST` | Signaling listen address (default `0.0.0.0`) |
 | `--signal-port PORT` | Signaling port (default 8787) |
-| `--allow-origin ORIGIN` | CORS origin allowed to call it (default any) |
+| `--allow-origin ORIGIN` | Web origin allowed to call it, `*` for any (default: that of `--app-url`, else any) |
+
+If you open the web app at another address than `--app-url` (a preview
+deployment, say), pass that origin with `--allow-origin`.
 
 If the phone cannot reach the host over the network for signaling, an Android
 phone on USB can use `adb reverse tcp:8787 tcp:8787` with the bridge URL
@@ -82,6 +87,10 @@ python3 -m bridge --only imu --only joy --topic joy=/joy
 
 The web app sends the first six. The bridge also accepts the others, in the
 format of [`bridge/schemas`](bridge/schemas).
+
+Publisher QoS is set on the host with `--default-qos` (`best_effort` or
+`reliable`, default `best_effort`) and `--queue-size` (default 10). Messages
+cannot change it.
 
 For camera topics, `--topic` sets the base name (`.../image_raw`): JPEG and PNG
 frames are published on `<base>/compressed` and raw encodings as `Image` on
