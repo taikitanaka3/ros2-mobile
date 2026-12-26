@@ -48,19 +48,57 @@ def generate_key() -> str:
     return random_code(SECRET_LENGTH)
 
 
+# Container, virtual machine and VPN interfaces: a phone on the LAN cannot use them.
+_VIRTUAL_INTERFACES = (
+    "docker",
+    "br-",
+    "veth",
+    "virbr",
+    "podman",
+    "cni",
+    "lxc",
+    "vmnet",
+    "vboxnet",
+    "virtualbox",
+    "vmware",
+    "vethernet",
+    "tailscale",
+    "zt",
+    "zerotier",
+    "wg",
+    "wireguard",
+    "tun",
+    "tap",
+    "utun",
+    "ppp",
+)
+
+
+def _routed_address() -> str | None:
+    """This computer's address on the network with the default route."""
+    try:
+        with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as probe:
+            probe.connect(("192.0.2.1", 9))  # documentation address; sends nothing
+            return probe.getsockname()[0]
+    except OSError:
+        return None
+
+
 def lan_addresses() -> list[str]:
-    """IPv4 addresses a phone might reach, container bridges listed last."""
+    """IPv4 addresses a phone might reach, the most likely one first."""
     try:
         import ifaddr  # installed with aiortc
     except ImportError:
         return []
-    found: list[tuple[bool, str]] = []
+    routed = _routed_address()
+    found: list[tuple[bool, bool, str]] = []
     for adapter in ifaddr.get_adapters():
-        virtual = adapter.nice_name.startswith(("docker", "br-", "veth", "virbr"))
+        virtual = adapter.nice_name.lower().startswith(_VIRTUAL_INTERFACES)
         for ip in adapter.ips:
-            if ip.is_IPv4 and not str(ip.ip).startswith(("127.", "169.254.")):
-                found.append((virtual, str(ip.ip)))
-    return [address for _, address in sorted(found, key=lambda item: item[0])]
+            address = str(ip.ip)
+            if ip.is_IPv4 and not address.startswith(("127.", "169.254.")):
+                found.append((virtual, address != routed, address))
+    return [address for *_, address in sorted(found, key=lambda item: item[:2])]
 
 
 class RateLimiter:
