@@ -35,6 +35,19 @@ adb reverse tcp:7447 tcp:7447
 
 In the app, set the endpoint to `tcp/127.0.0.1:7447`. No shared WiFi needed.
 
+### Browser (WebRTC)
+
+No app install: open the ROS2Mobile Web
+deployment on the phone. On the host, with ROS 2 sourced:
+
+```bash
+pip install -r bridge/requirements-webrtc.txt
+python3 -m bridge --transport webrtc --signaling-url https://<app>.vercel.app --all
+```
+
+Open the printed link on the phone and press **Connect**. Keep the room code
+private. The phone and host should be on the same network (TURN is not supported).
+
 ### Verify
 
 ```bash

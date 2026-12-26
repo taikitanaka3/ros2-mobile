@@ -33,6 +33,31 @@ adb reverse tcp:7447 tcp:7447
 
 In the app, set the endpoint to `tcp/127.0.0.1:7447`.
 
+## Web app (WebRTC)
+
+ROS2Mobile Web sends the sensors
+of a phone browser over WebRTC. It runs alongside the Zenoh path; the Android app
+is unaffected. With ROS 2 sourced on the host:
+
+```bash
+pip install -r bridge/requirements-webrtc.txt
+python3 -m bridge --transport webrtc --signaling-url https://<app>.vercel.app --all
+```
+
+Open the printed `https://<app>.vercel.app/?room=<code>` link on the phone and press
+**Connect**. Keep the room code private: anyone who has it can publish to these
+topics.
+
+| Option | Meaning |
+|--------|---------|
+| `--room CODE` | Fixed room code (10-64 letters/digits); generated when omitted |
+| `--ice-server URL` | STUN server, repeatable (default `stun:stun.l.google.com:19302`) |
+| `--no-stun` | Local network candidates only |
+| `--poll-interval SEC` | Signaling poll period (default 3) |
+
+TURN is not supported, so put the phone and host on the same network. The Docker
+Compose setup above covers Zenoh only.
+
 ## Supported Sensors
 
 | Sensor | ROS 2 Message Type | Default Topic |

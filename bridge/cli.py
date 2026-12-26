@@ -4,9 +4,18 @@ import argparse
 import importlib
 import logging
 import os
+import sys
 from typing import Any, Mapping, Sequence
 
 from .node import BridgeNode, ROS_MESSAGE_TYPES, StreamBinding
+from .webrtc import (
+    DEFAULT_ICE_SERVERS,
+    DEFAULT_POLL_INTERVAL_S,
+    ROOM_PATTERN,
+    SignalingClient,
+    WebRtcSubscriber,
+    generate_room_code,
+)
 
 LOGGER = logging.getLogger(__name__)
 
@@ -75,7 +84,7 @@ def parse_binding(value: str) -> StreamBinding:
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="bridge-cli",
-        description="Android sensor bridge: Zenoh JSON -> ROS 2 messages.",
+        description="Sensor bridge: Zenoh or WebRTC JSON -> ROS 2 messages.",
     )
     parser.add_argument(
         "--binding",
@@ -95,6 +104,38 @@ def build_parser() -> argparse.ArgumentParser:
         default=False,
         dest="all_streams",
         help="Bind all supported streams with default Zenoh/ROS topics.",
+    )
+    parser.add_argument(
+        "--transport",
+        default="zenoh",
+        choices=("zenoh", "webrtc"),
+        help="zenoh (Android app, default) or webrtc (ROS2Mobile Web).",
+    )
+    parser.add_argument(
+        "--signaling-url",
+        help="webrtc: URL of the deployed web app, e.g. https://example.vercel.app",
+    )
+    parser.add_argument(
+        "--room",
+        help="webrtc: room code (10-64 letters/digits). Generated when omitted.",
+    )
+    ice = parser.add_mutually_exclusive_group()
+    ice.add_argument(
+        "--ice-server",
+        action="append",
+        metavar="URL",
+        help=f"webrtc: STUN server URL, repeatable (default: {DEFAULT_ICE_SERVERS[0]}).",
+    )
+    ice.add_argument(
+        "--no-stun",
+        action="store_true",
+        help="webrtc: use local network candidates only.",
+    )
+    parser.add_argument(
+        "--poll-interval",
+        type=float,
+        default=DEFAULT_POLL_INTERVAL_S,
+        help="webrtc: seconds between signaling polls.",
     )
     parser.add_argument(
         "--zenoh-endpoint",
@@ -144,13 +185,18 @@ def _parse_domain_id(value: str) -> int:
     return parsed
 
 
-def _load_runtime_dependencies() -> tuple[Any, Any, Any]:
+def _load_runtime_dependencies(transport: str = "zenoh") -> tuple[Any, Any, Any, Any]:
     errors: list[str] = []
     modules: dict[str, Any] = {}
     # install_hint is used only for pip-installable packages;
     # ROS packages (rclpy, sensor_msgs) have None as hint.
+    transport_dependency = (
+        ("aiortc", "-r bridge/requirements-webrtc.txt")
+        if transport == "webrtc"
+        else ("zenoh", "zenoh")
+    )
     dependencies = [
-        ("zenoh", "zenoh"),
+        transport_dependency,
         ("rclpy", None),
         ("sensor_msgs.msg", None),
         ("std_msgs.msg", None),
@@ -177,7 +223,12 @@ def _load_runtime_dependencies() -> tuple[Any, Any, Any]:
         )
         raise RuntimeDependencyError("\n".join(errors))
 
-    return modules["zenoh"], modules["rclpy"], modules["sensor_msgs.msg"], modules["std_msgs.msg"]
+    return (
+        modules[transport_dependency[0]],
+        modules["rclpy"],
+        modules["sensor_msgs.msg"],
+        modules["std_msgs.msg"],
+    )
 
 
 def _build_message_type_map(sensor_msgs_msg: Any, std_msgs_msg: Any) -> dict[str, Any]:
@@ -325,6 +376,28 @@ class _ZenohSubscriberAdapter:
         self._handles.clear()
 
 
+def _create_webrtc_subscriber(args: argparse.Namespace) -> WebRtcSubscriber:
+    room = args.room or generate_room_code()
+    base_url = args.signaling_url.rstrip("/")
+    if args.no_stun:
+        ice_servers: Sequence[str] = ()
+    else:
+        ice_servers = args.ice_server or DEFAULT_ICE_SERVERS
+    # Printed rather than logged so it shows at every --log-level.
+    print(
+        f"\nRoom code: {room}\nOpen on the phone: {base_url}/?room={room}\n",
+        file=sys.stderr,
+        flush=True,
+    )
+    return WebRtcSubscriber(
+        args.binding,
+        SignalingClient(base_url, room),
+        ice_servers=ice_servers,
+        poll_interval_s=args.poll_interval,
+        logger=LOGGER,
+    )
+
+
 def _configure_logging(level: str) -> None:
     logging.basicConfig(
         level=getattr(logging, level, logging.INFO),
@@ -375,6 +448,16 @@ def run(argv: Sequence[str] | None = None) -> int:
     if not args.binding:
         parser.error("one of --all or --binding is required")
 
+    if args.transport == "webrtc":
+        if not args.signaling_url:
+            parser.error("--transport webrtc requires --signaling-url")
+        if not args.signaling_url.startswith(("http://", "https://")):
+            parser.error("--signaling-url must start with http:// or https://")
+        if args.room is not None and not ROOM_PATTERN.fullmatch(args.room):
+            parser.error("--room must be 10-64 letters and digits")
+        if args.poll_interval <= 0:
+            parser.error("--poll-interval must be > 0")
+
     _configure_logging(args.log_level)
 
     if args.ros_domain_id is not None:
@@ -382,7 +465,9 @@ def run(argv: Sequence[str] | None = None) -> int:
         LOGGER.info("Using ROS_DOMAIN_ID=%d", args.ros_domain_id)
 
     try:
-        zenoh, rclpy, sensor_msgs_msg, std_msgs_msg = _load_runtime_dependencies()
+        transport_module, rclpy, sensor_msgs_msg, std_msgs_msg = (
+            _load_runtime_dependencies(args.transport)
+        )
         message_type_map = _build_message_type_map(sensor_msgs_msg, std_msgs_msg)
         rclpy_qos = _load_rclpy_qos_module()
     except RuntimeDependencyError as exc:
@@ -391,7 +476,7 @@ def run(argv: Sequence[str] | None = None) -> int:
 
     ros_node: Any | None = None
     session: Any | None = None
-    subscriber: _ZenohSubscriberAdapter | None = None
+    subscriber: _ZenohSubscriberAdapter | WebRtcSubscriber | None = None
     external_shutdown_exception: type[BaseException] | None = None
 
     try:
@@ -404,8 +489,11 @@ def run(argv: Sequence[str] | None = None) -> int:
         except ImportError:
             external_shutdown_exception = None
         ros_node = rclpy.create_node(args.ros_node_name)
-        session = _open_zenoh_session(zenoh, args.zenoh_endpoint)
-        subscriber = _ZenohSubscriberAdapter(session)
+        if args.transport == "webrtc":
+            subscriber = _create_webrtc_subscriber(args)
+        else:
+            session = _open_zenoh_session(transport_module, args.zenoh_endpoint)
+            subscriber = _ZenohSubscriberAdapter(session)
         publisher_factory = _RosPublisherFactoryAdapter(
             ros_node,
             message_type_map,
@@ -429,6 +517,8 @@ def run(argv: Sequence[str] | None = None) -> int:
             default_queue_size=args.queue_size,
         )
         bridge_node.start()
+        if isinstance(subscriber, WebRtcSubscriber):
+            subscriber.start()
         LOGGER.info("Bridge started with %d binding(s)", len(args.binding))
         rclpy.spin(ros_node)
         return 0
