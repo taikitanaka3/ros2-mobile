@@ -16,6 +16,8 @@ BATTERY_STATUS_TO_ROS = {
     "full": 4,
 }
 
+# Encodings published as sensor_msgs/CompressedImage instead of Image.
+COMPRESSED_ENCODINGS = ("jpeg", "png")
 MAX_TIMESTAMP_MS = 253_402_300_799_000
 FRAME_ID_PATTERN = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_./-]{0,127}$")
 
@@ -92,6 +94,14 @@ def _transform_camera(payload: Mapping[str, Any]) -> dict[str, Any]:
         ) from exc
 
     encoding = str(payload["encoding"])
+    if encoding in COMPRESSED_ENCODINGS:
+        # sensor_msgs/CompressedImage: the bytes are passed through as they are.
+        return {
+            "header": _header(payload),
+            "format": encoding,
+            "data": image_data,
+        }
+
     width = int(payload.get("width", 0))
     height = int(payload.get("height", 0))
     # NV21: 1.5 bytes per pixel (Y plane + interleaved VU)
@@ -104,7 +114,6 @@ def _transform_camera(payload: Mapping[str, Any]) -> dict[str, Any]:
     elif encoding == "mono8":
         step = width
     else:
-        # Fallback: estimate from data size
         step = width * 3 if width > 0 and height > 0 else 0
 
     return {

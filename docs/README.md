@@ -37,16 +37,26 @@ In the app, set the endpoint to `tcp/127.0.0.1:7447`. No shared WiFi needed.
 
 ### Browser (WebRTC)
 
-No app install: open the ROS2Mobile Web
-deployment on the phone. On the host, with ROS 2 sourced:
+No app install: the phone opens your own ROS2Mobile Web deployment
+(`https://<app>`). Signaling and data stay on the local network. On the host, with
+ROS 2 sourced:
 
 ```bash
 pip install -r bridge/requirements-webrtc.txt
-python3 -m bridge --transport webrtc --signaling-url https://<app>.vercel.app --all
+python3 -m bridge --transport webrtc --app-url https://<app> --all
 ```
 
-Open the printed link on the phone and press **Connect**. Keep the room code
-private. The phone and host should be on the same network (TURN is not supported).
+With the phone on the same network, scan the QR code (or open the printed link),
+press **Connect** and allow local network access. Keep the link private: its key
+lets anyone on the network publish to your topics.
+
+For browsers without local network access, such as iOS Safari, add
+`--signaling-url https://<app>` to pair through the web app instead. All options
+are listed in the repository README.
+
+Camera frames (JPEG/PNG, from either app) are published as
+`sensor_msgs/CompressedImage` on `.../image_raw/compressed`. This changed: they
+were previously declared as `Image` on `.../image_raw`.
 
 ### Verify
 

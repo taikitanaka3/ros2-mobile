@@ -29,6 +29,11 @@ ROS_MESSAGE_TYPES = {
 QOS_PROFILES = {"best_effort", "reliable"}
 DEFAULT_QOS_PROFILE = "best_effort"
 DEFAULT_QUEUE_SIZE = 10
+# Camera streams pick Image or CompressedImage from each frame's encoding, so
+# their publishers are created when the first such frame arrives.
+CAMERA_STREAMS = ("camera", "front_camera")
+COMPRESSED_IMAGE_TYPE = "sensor_msgs/msg/CompressedImage"
+COMPRESSED_TOPIC_SUFFIX = "/compressed"
 # How many seconds must pass before the same zenoh topic logs another error.
 DEFAULT_ERROR_LOG_COOLDOWN_S = 5.0
 
@@ -45,7 +50,7 @@ class RouteState:
     stream: str
     ros_topic: str
     message_type: str
-    publisher: RosPublisher
+    publisher: RosPublisher | None  # None for camera streams (created lazily)
     qos_profile: str
     queue_size: int
 
@@ -119,6 +124,8 @@ class BridgeNode:
         )
         self._error_log_cooldown_s = error_log_cooldown_s
         self._routes: dict[str, RouteState] = {}
+        # (zenoh_topic, message_type) -> publisher, for camera streams
+        self._camera_publishers: dict[tuple[str, str], RosPublisher] = {}
         self._counters: dict[str, _StreamCounters] = {}
         # track which bindings failed to register so stop() can report them
         self._failed_bindings: list[tuple[StreamBinding, Exception]] = []
@@ -144,11 +151,15 @@ class BridgeNode:
                 continue
 
             try:
-                publisher = self._publisher_factory.create_publisher(
-                    binding.ros_topic,
-                    message_type,
-                    qos_profile=self._default_qos_profile,
-                    queue_size=self._default_queue_size,
+                publisher = (
+                    None
+                    if binding.stream in CAMERA_STREAMS
+                    else self._publisher_factory.create_publisher(
+                        binding.ros_topic,
+                        message_type,
+                        qos_profile=self._default_qos_profile,
+                        queue_size=self._default_queue_size,
+                    )
                 )
             except Exception as exc:
                 self._failed_bindings.append((binding, exc))
@@ -254,12 +265,18 @@ class BridgeNode:
                     requested_qos != route.qos_profile
                     or requested_queue != route.queue_size
                 ):
-                    publisher = self._publisher_factory.create_publisher(
-                        route.ros_topic,
-                        route.message_type,
-                        qos_profile=requested_qos,
-                        queue_size=requested_queue,
-                    )
+                    if route.publisher is None:
+                        publisher = None
+                        for key in list(self._camera_publishers):
+                            if key[0] == zenoh_topic:
+                                del self._camera_publishers[key]
+                    else:
+                        publisher = self._publisher_factory.create_publisher(
+                            route.ros_topic,
+                            route.message_type,
+                            qos_profile=requested_qos,
+                            queue_size=requested_queue,
+                        )
                     route = RouteState(
                         stream=route.stream,
                         ros_topic=route.ros_topic,
@@ -278,7 +295,10 @@ class BridgeNode:
                     )
 
                 ros_message = validate_and_transform(route.stream, payload)
-                route.publisher.publish(ros_message)
+                publisher = route.publisher or self._camera_publisher(
+                    zenoh_topic, route, ros_message
+                )
+                publisher.publish(ros_message)
                 self._counters[zenoh_topic].msg_count += 1
                 self._logger.debug(
                     "Published stream=%s from zenoh=%s payload_type=%s",
@@ -320,6 +340,33 @@ class BridgeNode:
                         )
 
         return _callback
+
+    def _camera_publisher(
+        self, zenoh_topic: str, route: RouteState, message: Mapping[str, Any]
+    ) -> RosPublisher:
+        compressed = "format" in message
+        message_type = COMPRESSED_IMAGE_TYPE if compressed else route.message_type
+        key = (zenoh_topic, message_type)
+        publisher = self._camera_publishers.get(key)
+        if publisher is None:
+            # image_transport convention: <base topic>/compressed
+            ros_topic = route.ros_topic + (
+                COMPRESSED_TOPIC_SUFFIX if compressed else ""
+            )
+            publisher = self._publisher_factory.create_publisher(
+                ros_topic,
+                message_type,
+                qos_profile=route.qos_profile,
+                queue_size=route.queue_size,
+            )
+            self._camera_publishers[key] = publisher
+            self._logger.info(
+                "Camera publisher stream=%s ros=%s type=%s",
+                route.stream,
+                ros_topic,
+                message_type,
+            )
+        return publisher
 
 
 def _parse_qos_profile(value: Any, default: str) -> str:

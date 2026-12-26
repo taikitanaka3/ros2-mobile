@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import argparse
+import array
 import importlib
 import logging
 import os
@@ -8,13 +9,21 @@ import sys
 from typing import Any, Mapping, Sequence
 
 from .node import BridgeNode, ROS_MESSAGE_TYPES, StreamBinding
+from .local_signaling import (
+    DEFAULT_SIGNAL_HOST,
+    DEFAULT_SIGNAL_PORT,
+    LocalWebRtcSubscriber,
+    generate_key,
+    lan_addresses,
+)
 from .webrtc import (
     DEFAULT_ICE_SERVERS,
     DEFAULT_POLL_INTERVAL_S,
-    ROOM_PATTERN,
+    SECRET_PATTERN,
     SignalingClient,
     WebRtcSubscriber,
-    generate_room_code,
+    generate_pairing_code,
+    parse_pairing_code,
 )
 
 LOGGER = logging.getLogger(__name__)
@@ -41,6 +50,7 @@ SENSOR_MESSAGE_CLASS_NAMES = {
     "sensor_msgs/msg/NavSatFix": "NavSatFix",
     "sensor_msgs/msg/BatteryState": "BatteryState",
     "sensor_msgs/msg/Image": "Image",
+    "sensor_msgs/msg/CompressedImage": "CompressedImage",
     "sensor_msgs/msg/Joy": "Joy",
     "sensor_msgs/msg/MagneticField": "MagneticField",
     "sensor_msgs/msg/FluidPressure": "FluidPressure",
@@ -111,31 +121,71 @@ def build_parser() -> argparse.ArgumentParser:
         choices=("zenoh", "webrtc"),
         help="zenoh (Android app, default) or webrtc (ROS2Mobile Web).",
     )
+    local = parser.add_argument_group("webrtc: local signaling (default)")
+    local.add_argument(
+        "--app-url",
+        help="URL of the deployed web app, used to print a link and QR code.",
+    )
+    local.add_argument(
+        "--signal-host",
+        default=DEFAULT_SIGNAL_HOST,
+        help=f"Signaling listen address (default: {DEFAULT_SIGNAL_HOST}, the LAN).",
+    )
+    local.add_argument(
+        "--signal-port",
+        type=int,
+        default=DEFAULT_SIGNAL_PORT,
+        help=f"Signaling port (default: {DEFAULT_SIGNAL_PORT}).",
+    )
+    local.add_argument(
+        "--key",
+        help="Fixed key, 26-128 letters/digits (also ROS2MOBILE_KEY). Keep it private.",
+    )
+    local.add_argument(
+        "--allow-origin",
+        default="*",
+        help="CORS origin allowed to call the signaling server (default: any).",
+    )
     parser.add_argument(
         "--signaling-url",
-        help="webrtc: URL of the deployed web app, e.g. https://example.vercel.app",
+        help="webrtc: relay mode through this web app's API instead of locally.",
     )
     parser.add_argument(
         "--room",
-        help="webrtc: room code (10-64 letters/digits). Generated when omitted.",
+        help=(
+            "webrtc relay: fixed pairing code <room>.<secret> (also "
+            "ROS2MOBILE_ROOM). Generated when omitted. Keep it private."
+        ),
     )
     ice = parser.add_mutually_exclusive_group()
     ice.add_argument(
         "--ice-server",
         action="append",
         metavar="URL",
-        help=f"webrtc: STUN server URL, repeatable (default: {DEFAULT_ICE_SERVERS[0]}).",
+        help=(
+            "webrtc: STUN server URL, repeatable (default: none locally, "
+            f"{DEFAULT_ICE_SERVERS[0]} in relay mode)."
+        ),
     )
     ice.add_argument(
         "--no-stun",
         action="store_true",
         help="webrtc: use local network candidates only.",
     )
+    parser.add_argument("--turn-url", help="webrtc: TURN server, e.g. turn:host:3478.")
+    parser.add_argument("--turn-username", help="webrtc: TURN user name.")
+    parser.add_argument(
+        "--turn-credential",
+        help="webrtc: TURN password (prefer ROS2MOBILE_TURN_CREDENTIAL).",
+    )
     parser.add_argument(
         "--poll-interval",
         type=float,
         default=DEFAULT_POLL_INTERVAL_S,
-        help="webrtc: seconds between signaling polls.",
+        help=(
+            "webrtc: fast signaling poll period in seconds, used for 5 minutes "
+            "after start or disconnect (then 10 s; 30 s while connected)."
+        ),
     )
     parser.add_argument(
         "--zenoh-endpoint",
@@ -280,6 +330,9 @@ def _assign_ros_fields(
         if isinstance(value, Mapping):
             _assign_ros_fields(current, value, path=f"{path}.{key}")
             continue
+        if isinstance(value, bytes):
+            # rclpy takes a uint8[] array as is, without per-element checks.
+            value = array.array("B", value)
         setattr(target, key, value)
 
 
@@ -376,22 +429,95 @@ class _ZenohSubscriberAdapter:
         self._handles.clear()
 
 
-def _create_webrtc_subscriber(args: argparse.Namespace) -> WebRtcSubscriber:
-    room = args.room or generate_room_code()
-    base_url = args.signaling_url.rstrip("/")
-    if args.no_stun:
-        ice_servers: Sequence[str] = ()
+def _webrtc_ice_servers(
+    args: argparse.Namespace, default_stun: Sequence[str]
+) -> list[str | dict[str, str]]:
+    servers: list[str | dict[str, str]] = []
+    if not args.no_stun:
+        servers.extend(args.ice_server or default_stun)
+    if args.turn_url:
+        servers.append(
+            {
+                "urls": args.turn_url,
+                "username": args.turn_username,
+                "credential": args.turn_credential,
+            }
+        )
+    return servers
+
+
+def _print_qr(text: str) -> None:
+    try:
+        segno = importlib.import_module("segno")
+    except ImportError:
+        return
+    try:
+        segno.make(text, error="l").terminal(out=sys.stderr, compact=True)
+    except (OSError, UnicodeError):
+        LOGGER.warning("Could not draw the QR code; open the link instead.")
+
+
+def _create_local_subscriber(args: argparse.Namespace) -> LocalWebRtcSubscriber:
+    key = args.key or generate_key()
+    subscriber = LocalWebRtcSubscriber(
+        args.binding,
+        key,
+        host=args.signal_host,
+        port=args.signal_port,
+        allow_origin=args.allow_origin,
+        ice_servers=_webrtc_ice_servers(args, ()),
+        logger=LOGGER,
+    )
+    if args.signal_host in ("0.0.0.0", "::"):
+        addresses = lan_addresses() or ["127.0.0.1"]
+        LOGGER.warning(
+            "Signaling listens on every interface, port %d: anyone on this "
+            "network can reach it, but needs the key to connect.",
+            subscriber.port,
+        )
     else:
-        ice_servers = args.ice_server or DEFAULT_ICE_SERVERS
-    # Printed rather than logged so it shows at every --log-level.
+        addresses = [args.signal_host]
+    urls = [
+        f"http://[{a}]:{subscriber.port}" if ":" in a else f"http://{a}:{subscriber.port}"
+        for a in addresses
+    ]
+    # Printed, never logged: the key lets its holder publish to the topics.
+    # The URL fragment is not sent to the web server.
+    if args.app_url:
+        base = args.app_url.rstrip("/")
+        links = [f"{base}/?signal={url}#key={key}" for url in urls]
+        print("\nOpen on the phone (same network):", file=sys.stderr)
+        for link in links:
+            print(f"  {link}", file=sys.stderr)
+        _print_qr(links[0])
+    else:
+        print(
+            "\nEnter these in the web app, Local mode (or pass --app-url for a link):\n"
+            f"  Bridge URL: {'  or  '.join(urls)}\n  Key: {key}\n",
+            file=sys.stderr,
+        )
+    sys.stderr.flush()
+    return subscriber
+
+
+def _create_webrtc_subscriber(args: argparse.Namespace) -> WebRtcSubscriber:
+    if not args.signaling_url:
+        return _create_local_subscriber(args)
+    pairing_code = args.room or generate_pairing_code()
+    room, secret = parse_pairing_code(pairing_code)
+    base_url = args.signaling_url.rstrip("/")
+    ice_servers = _webrtc_ice_servers(args, DEFAULT_ICE_SERVERS)
+    # Printed, never logged: the secret lets its holder publish to the topics.
+    # The URL fragment is not sent to the web server.
     print(
-        f"\nRoom code: {room}\nOpen on the phone: {base_url}/?room={room}\n",
+        f"\nOpen on the phone: {base_url}/?room={room}#key={secret}\n"
+        f"Or paste this pairing code: {room}.{secret}\n",
         file=sys.stderr,
         flush=True,
     )
     return WebRtcSubscriber(
         args.binding,
-        SignalingClient(base_url, room),
+        SignalingClient(base_url, pairing_code),
         ice_servers=ice_servers,
         poll_interval_s=args.poll_interval,
         logger=LOGGER,
@@ -449,14 +575,39 @@ def run(argv: Sequence[str] | None = None) -> int:
         parser.error("one of --all or --binding is required")
 
     if args.transport == "webrtc":
-        if not args.signaling_url:
-            parser.error("--transport webrtc requires --signaling-url")
-        if not args.signaling_url.startswith(("http://", "https://")):
-            parser.error("--signaling-url must start with http:// or https://")
-        if args.room is not None and not ROOM_PATTERN.fullmatch(args.room):
-            parser.error("--room must be 10-64 letters and digits")
-        if args.poll_interval <= 0:
-            parser.error("--poll-interval must be > 0")
+        for name in ("signaling_url", "app_url"):
+            url = getattr(args, name)
+            if url and not url.startswith(("http://", "https://")):
+                flag = "--" + name.replace("_", "-")
+                parser.error(f"{flag} must start with http:// or https://")
+        if args.signaling_url:
+            args.room = args.room or os.environ.get("ROS2MOBILE_ROOM") or None
+            if args.room is not None:
+                try:
+                    parse_pairing_code(args.room)
+                except ValueError as exc:
+                    parser.error(f"--room: {exc}")
+        else:
+            if args.room:
+                parser.error("--room is for relay mode; it needs --signaling-url")
+            args.key = args.key or os.environ.get("ROS2MOBILE_KEY") or None
+            if args.key is not None and not SECRET_PATTERN.fullmatch(args.key):
+                parser.error("--key must be 26-128 letters and digits")
+            if not 0 <= args.signal_port <= 65535:
+                parser.error("--signal-port must be 0-65535")
+        args.turn_credential = args.turn_credential or os.environ.get(
+            "ROS2MOBILE_TURN_CREDENTIAL"
+        )
+        if args.turn_url:
+            if not args.turn_url.startswith(("turn:", "turns:")):
+                parser.error("--turn-url must start with turn: or turns:")
+            if not args.turn_username or not args.turn_credential:
+                parser.error(
+                    "--turn-url requires --turn-username and --turn-credential "
+                    "(or ROS2MOBILE_TURN_CREDENTIAL)"
+                )
+        if args.poll_interval < 1:
+            parser.error("--poll-interval must be at least 1")
 
     _configure_logging(args.log_level)
 
