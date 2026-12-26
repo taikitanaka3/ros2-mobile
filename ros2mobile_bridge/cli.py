@@ -412,12 +412,18 @@ def _create_local_receiver(
             raise
         raise SignalingUnavailable(problem) from exc
     if args.signal_host in ("0.0.0.0", "::"):
-        addresses = lan_addresses() or ["127.0.0.1"]
+        addresses = lan_addresses()
         LOGGER.warning(
             "Signaling listens on every interface, port %d: anyone on this "
             "network can reach it, but needs the key to connect.",
             receiver.port,
         )
+        if not addresses:
+            LOGGER.warning(
+                "This computer has no network address, so a phone cannot reach the "
+                "address below. Join the phone's network, then restart the bridge."
+            )
+            addresses = ["127.0.0.1"]
     else:
         addresses = [args.signal_host]
     urls = [

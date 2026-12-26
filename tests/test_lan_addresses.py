@@ -4,8 +4,10 @@ import sys
 from types import SimpleNamespace
 
 import pytest
+from fakes import FakePublisherFactory
 
-from ros2mobile_bridge import local_signaling
+from ros2mobile_bridge import cli, local_signaling
+from ros2mobile_bridge.node import BridgeNode
 
 
 def adapters(*pairs):
@@ -57,3 +59,14 @@ def test_the_network_with_the_default_route_comes_first(network) -> None:
 def test_the_routed_address_is_found_without_sending() -> None:
     address = local_signaling._routed_address()
     assert address is None or address.count(".") == 3
+
+
+@pytest.mark.parametrize("found", [[], ["192.168.1.5"]])
+def test_a_computer_without_a_network_says_so(monkeypatch, caplog, capsys, found) -> None:
+    pytest.importorskip("aiortc")
+    monkeypatch.setattr(cli, "lan_addresses", lambda: found)
+    args = cli.build_parser().parse_args(["--signal-port", "0"])
+    receiver = cli._create_local_receiver(args, BridgeNode(FakePublisherFactory(), {}))
+    receiver.close()
+    assert ("no network address" in caplog.text) == (not found)
+    assert f"http://{found[0] if found else '127.0.0.1'}:" in capsys.readouterr().err
