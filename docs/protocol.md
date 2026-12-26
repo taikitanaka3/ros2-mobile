@@ -37,6 +37,9 @@ Each DataChannel message is one UTF-8 JSON object:
 `front_camera` uses `camera.schema.json`. `timestamp_ms` is milliseconds since
 the Unix epoch. `qos_profile` and `queue_depth` are accepted and ignored.
 
+Numbers must be finite: `NaN`, `Infinity` and values too large for a double are
+rejected.
+
 Keep each message within the `a=max-message-size` of the answer (262144 bytes
 with current aiortc); the bridge also drops messages over 1,000,000 characters.
 Malformed or invalid messages are dropped without a reply, as are streams the

@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import math
 import re
 from functools import lru_cache
 from pathlib import Path
@@ -66,6 +67,10 @@ def _validate_node(schema: Mapping[str, Any], value: Any, path: str) -> None:
                 )
 
     if _is_number(value):
+        # JSON parsers accept NaN and Infinity, which every comparison below
+        # lets through or which no message field should carry.
+        if not _is_finite(value):
+            raise SchemaValidationError(f"{path}: expected a finite number")
         minimum = schema.get("minimum")
         maximum = schema.get("maximum")
         if isinstance(minimum, (int, float)) and value < minimum:
@@ -149,3 +154,10 @@ def _matches_type(type_name: Any, value: Any) -> bool:
 
 def _is_number(value: Any) -> bool:
     return isinstance(value, (int, float)) and not isinstance(value, bool)
+
+
+def _is_finite(value: float) -> bool:
+    try:
+        return math.isfinite(value)
+    except OverflowError:  # an integer too large for a float
+        return False
