@@ -7,7 +7,7 @@ import importlib
 import logging
 from typing import Any, Mapping
 
-from .output import OutputUnavailable
+from .output import OutputUnavailable, WaitingOutput
 
 LOGGER = logging.getLogger(__name__)
 
@@ -75,11 +75,13 @@ class _RosPublisherAdapter:
         self._publisher.publish(ros_message)
 
 
-class RclpyOutput:
+class RclpyOutput(WaitingOutput):
     def __init__(self, node_name: str) -> None:
+        super().__init__()
         try:
             self._rclpy = importlib.import_module("rclpy")
             self._qos = importlib.import_module("rclpy.qos")
+            signals = importlib.import_module("rclpy.signals")
             executors = importlib.import_module("rclpy.executors")
         except ImportError as exc:
             raise OutputUnavailable(
@@ -87,7 +89,11 @@ class RclpyOutput:
                 f"--system-site-packages ({exc}). Without ROS 2 use --output dds or json."
             ) from exc
         self._external_shutdown = executors.ExternalShutdownException
-        self._rclpy.init(args=None)
+        # rclpy's own handlers would invalidate the publishers at once, before the
+        # joystick is released.
+        self._rclpy.init(
+            args=None, signal_handler_options=signals.SignalHandlerOptions.NO
+        )
         self._node = self._rclpy.create_node(node_name)
 
     def create_publisher(
@@ -104,11 +110,15 @@ class RclpyOutput:
 
     def spin(self) -> None:
         try:
-            self._rclpy.spin(self._node)
+            super().spin()
         except self._external_shutdown:
             LOGGER.info("Bridge stopped by external shutdown")
+
+    def _wait(self) -> None:
+        self._rclpy.spin_once(self._node, timeout_sec=0.5)
 
     def close(self) -> None:
         self._node.destroy_node()
         if self._rclpy.ok():
             self._rclpy.shutdown()
+        super().close()
