@@ -78,10 +78,11 @@ Uses the ROS 2 of the shell it runs in, so it goes into a virtual environment th
 can see it:
 
 ```bash
-source /opt/ros/jazzy/setup.bash
+source /opt/ros/jazzy/setup.bash               # or humble
 sudo apt install python3-venv
 python3 -m venv --system-site-packages .venv   # keeps rclpy visible
 . .venv/bin/activate
+pip install --upgrade pip                      # the one of Ubuntu 22.04 (Humble) is too old
 pip install git+https://github.com/taikitanaka3/ros2-mobile
 ros2mobile-bridge --output rclpy --app-url https://<app>
 ```
