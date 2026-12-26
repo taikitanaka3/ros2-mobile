@@ -1,4 +1,18 @@
-"""An extra stream, "status", published as my_robot_msgs/msg/PhoneStatus."""
+"""An extra stream, "status", published as my_robot_msgs/msg/PhoneStatus.
+
+From a clone of the repository, after `uv venv && uv pip install -e .`:
+
+    .venv/bin/ros2mobile-bridge --plugin examples/phone_status/plugin.py \\
+      --msg-path examples/phone_status/msgs
+
+and in another terminal, with the address and key the bridge printed:
+
+    .venv/bin/python examples/phone_status/send.py http://<host-ip>:8787 <key>
+
+`--msg-path` is for `--output dds`. With `rclpy`, build and source the package
+instead; `json` needs no definition. To read the topic, ROS 2 needs the package.
+A plugin runs as Python code with your rights: load only your own.
+"""
 
 from ros2mobile_bridge.streams import Stream, header
 

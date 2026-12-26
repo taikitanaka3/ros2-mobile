@@ -74,7 +74,7 @@ bridge was not started with.
 
 While a joystick stick or button is held, keep sending `joy` at a steady rate (at
 least 1 Hz). Otherwise the bridge publishes a neutral message on your behalf; see
-"Joystick release" in the README.
+`--joy-timeout` in `ros2mobile-bridge --help`.
 
 ## Authentication
 
