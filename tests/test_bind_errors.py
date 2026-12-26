@@ -11,6 +11,8 @@ import pytest
 
 from ros2mobile_bridge import cli
 
+pytest.importorskip("aiortc")
+
 ROOT = Path(__file__).resolve().parents[1]
 
 
