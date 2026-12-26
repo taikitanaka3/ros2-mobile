@@ -21,7 +21,18 @@ convention is:
 | `camera` | `camera`, `front_camera` | `ordered: false`, `maxRetransmits: 0` |
 
 The bridge serves one connection at a time. A new one replaces the current one
-once it is up.
+once it is up. The bridge then sends this UTF-8 string on the old connection's
+`sensors` channel, once, and closes that connection about 300 ms later:
+
+```json
+{"type":"replaced"}
+```
+
+A client that gets it on its connection in use must not reconnect by itself, but
+wait for the user; otherwise two clients keep taking over from each other. It is
+the only message the bridge sends; ignore other `type` values. It is not sent when
+the bridge stops or the connection fails, and as the channel does not retransmit,
+it may be lost: the client then sees an ordinary disconnect.
 
 ## Messages
 

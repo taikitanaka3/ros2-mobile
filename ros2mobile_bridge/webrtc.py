@@ -29,6 +29,7 @@ import time
 import urllib.error
 import urllib.parse
 import urllib.request
+import weakref
 from typing import Any, Callable, Mapping, Sequence
 
 LOGGER = logging.getLogger(__name__)
@@ -42,6 +43,10 @@ DEFAULT_POLL_INTERVAL_S = 3.0
 IDLE_POLL_INTERVAL_S = 10.0
 CONNECTED_POLL_INTERVAL_S = 30.0
 FAST_POLL_WINDOW_S = 300.0
+# The only message the host sends: another client has taken over, so the replaced
+# one should not reconnect by itself. The grace lets it arrive before the close.
+REPLACED_MESSAGE = '{"type":"replaced"}'
+REPLACED_GRACE_S = 0.3
 MAX_MESSAGE_CHARS = 1_000_000
 # No look-alike characters (0/o, 1/l/i): the code is typed on a phone.
 ROOM_ALPHABET = "abcdefghjkmnpqrstuvwxyz23456789"
@@ -199,6 +204,8 @@ class WebRtcReceiver(abc.ABC):
         self._peer: Any = None  # the connection in use
         self._pending: Any = None  # answered, not connected yet
         self._closing: set[asyncio.Future[None]] = set()
+        # connection -> its "sensors" channel
+        self._sensors: weakref.WeakKeyDictionary[Any, Any] = weakref.WeakKeyDictionary()
         self._thread: threading.Thread | None = None
         self._loop: asyncio.AbstractEventLoop | None = None
         self._task: asyncio.Task[None] | None = None
@@ -283,6 +290,23 @@ class WebRtcReceiver(abc.ABC):
         for peer in peers:
             if peer is not None:
                 await peer.close()
+        await asyncio.gather(*self._closing, return_exceptions=True)
+
+    async def _retire(self, peer: Any) -> None:
+        """Tell a replaced client, then close its connection."""
+        try:
+            channel = self._sensors.get(peer)
+            if (
+                channel is not None
+                and channel.readyState == "open"
+                and peer.connectionState not in ("failed", "closed")
+            ):
+                channel.send(REPLACED_MESSAGE)
+                await asyncio.sleep(REPLACED_GRACE_S)
+        except Exception as exc:  # it is on its way out either way
+            self._logger.debug("Could not tell the replaced client: %s", exc)
+        finally:
+            await peer.close()
 
     def _promote(self, peer: Any) -> None:
         """Make a pending connection, now proven alive, the current one."""
@@ -292,7 +316,7 @@ class WebRtcReceiver(abc.ABC):
         if old is not None:
             # Before the new connection can send anything.
             self._on_disconnect()
-            closing = asyncio.ensure_future(old.close())
+            closing = asyncio.ensure_future(self._retire(old))
             self._closing.add(closing)
             closing.add_done_callback(self._closing.discard)
 
@@ -328,6 +352,8 @@ class WebRtcReceiver(abc.ABC):
         @peer.on("datachannel")
         def on_datachannel(channel: Any) -> None:
             self._logger.info("DataChannel open label=%s", channel.label)
+            if channel.label == "sensors":
+                self._sensors[peer] = channel
             self._promote(peer)
 
             @channel.on("message")
