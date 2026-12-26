@@ -16,6 +16,7 @@ need it installed.
 
 from __future__ import annotations
 
+import abc
 import asyncio
 import hashlib
 import hmac
@@ -54,13 +55,12 @@ _HTTP_TIMEOUT_S = 10.0
 _ERROR_LOG_COOLDOWN_S = 5.0
 
 
-def generate_room_code() -> str:
-    return "".join(secrets.choice(ROOM_ALPHABET) for _ in range(ROOM_LENGTH))
+def random_code(length: int) -> str:
+    return "".join(secrets.choice(ROOM_ALPHABET) for _ in range(length))
 
 
 def generate_pairing_code() -> str:
-    secret = "".join(secrets.choice(ROOM_ALPHABET) for _ in range(SECRET_LENGTH))
-    return f"{generate_room_code()}.{secret}"
+    return f"{random_code(ROOM_LENGTH)}.{random_code(SECRET_LENGTH)}"
 
 
 def parse_pairing_code(code: str) -> tuple[str, str]:
@@ -84,6 +84,41 @@ def verify_sdp(secret: str, kind: str, sdp: str, mac: Any) -> bool:
     return hmac.compare_digest(sign_sdp(secret, kind, sdp), mac)
 
 
+class WrongKey(ValueError):
+    pass
+
+
+class ReplayedOffer(ValueError):
+    pass
+
+
+class OfferGuard:
+    """Accepts each authentic offer once. Safe to share between threads."""
+
+    def __init__(self, secret: str) -> None:
+        self._secret = secret
+        self._seen: dict[str, None] = {}
+        self._lock = threading.Lock()
+
+    def add_new(self, mac: str) -> bool:
+        """Remember a MAC. False if it was already there."""
+        with self._lock:
+            if mac in self._seen:
+                return False
+            self._seen[mac] = None
+            if len(self._seen) > MAX_SEEN_OFFERS:
+                del self._seen[next(iter(self._seen))]
+            return True
+
+    def check(self, sdp: str, mac: Any) -> None:
+        """Verify, then deduplicate, so forged offers never enter the cache."""
+        if not verify_sdp(self._secret, "offer", sdp, mac):
+            raise WrongKey("ignored an offer with a wrong pairing secret")
+        # A replayed offer must not be able to replace the current connection.
+        if not self.add_new(mac):
+            raise ReplayedOffer("ignored a replayed offer")
+
+
 class SignalingClient:
     """Blocking, authenticating client for ``/api/signal/<room>/{offer,answer}``."""
 
@@ -100,7 +135,7 @@ class SignalingClient:
         )
         handlers = [urllib.request.ProxyHandler({})] if local else []
         self._opener = urllib.request.build_opener(*handlers)
-        self._seen_offers: dict[str, None] = {}
+        self._guard = OfferGuard(self._secret)
 
     def _request(self, kind: str, body: dict[str, str] | None = None) -> Any:
         request = urllib.request.Request(
@@ -124,15 +159,7 @@ class SignalingClient:
             return None
         if not all(isinstance(offer.get(key), str) for key in ("id", "sdp")):
             raise ValueError("signaling server returned a malformed offer")
-        mac = offer.get("mac")
-        if not verify_sdp(self._secret, "offer", offer["sdp"], mac):
-            raise ValueError("ignored an offer with a wrong pairing secret")
-        # A replayed offer must not be able to replace the current connection.
-        if mac in self._seen_offers:
-            raise ValueError("ignored a replayed offer")
-        self._seen_offers[mac] = None
-        if len(self._seen_offers) > MAX_SEEN_OFFERS:
-            del self._seen_offers[next(iter(self._seen_offers))]
+        self._guard.check(offer["sdp"], offer.get("mac"))
         return offer
 
     def post_answer(self, offer_id: str, sdp: str) -> None:
@@ -148,33 +175,26 @@ def _retry_after_s(error: urllib.error.HTTPError) -> float:
     return min(max(seconds, 1.0), 300.0)
 
 
-class WebRtcSubscriber:
+class WebRtcSubscriber(abc.ABC):
     """``ZenohSubscriber``-compatible source fed by a WebRTC DataChannel.
 
     ``bindings`` map each subscribed topic back to the stream name that the
-    browser puts in every message.
+    browser puts in every message. Subclasses implement ``serve`` to obtain
+    offers and pass them to ``_create_answer``.
     """
 
     def __init__(
         self,
         bindings: Iterable[StreamBinding],
-        signaling: SignalingClient | None,
         *,
         ice_servers: Sequence[str | Mapping[str, str]] = DEFAULT_ICE_SERVERS,
-        poll_interval_s: float = DEFAULT_POLL_INTERVAL_S,
         logger: logging.Logger | None = None,
     ) -> None:
         self._streams = {b.zenoh_topic: b.stream for b in bindings}
         self._callbacks: dict[str, list[MessageCallback]] = {}
-        self._signaling = signaling
         self._ice_servers = list(ice_servers)
-        self._poll_interval_s = poll_interval_s
         self._logger = logger or LOGGER
         self._peer: Any = None
-        self._connected = False
-        self._fast_until = 0.0
-        self._wake: asyncio.Event | None = None
-        self._logged_interval: float | None = None
         self._thread: threading.Thread | None = None
         self._loop: asyncio.AbstractEventLoop | None = None
         self._task: asyncio.Task[None] | None = None
@@ -253,6 +273,88 @@ class WebRtcSubscriber:
         finally:
             self._ready.set()
 
+    @abc.abstractmethod
+    async def serve(self) -> None:
+        """Answer offers until cancelled, then close the peer."""
+
+    def _set_connected(self, connected: bool) -> None:
+        """Called when the current peer connects or goes away."""
+
+    async def _close_peer(self) -> None:
+        peer, self._peer = self._peer, None
+        self._set_connected(False)
+        if peer is not None:
+            await peer.close()
+
+    async def _create_answer(self, offer_sdp: str) -> str:
+        """Replace the current peer with one that answers ``offer_sdp``."""
+        from aiortc import (
+            RTCConfiguration,
+            RTCIceServer,
+            RTCPeerConnection,
+            RTCSessionDescription,
+        )
+
+        await self._close_peer()
+        # An empty list (not None) disables aiortc's default STUN server.
+        peer = RTCPeerConnection(
+            RTCConfiguration(
+                iceServers=[
+                    RTCIceServer(urls=server)
+                    if isinstance(server, str)
+                    else RTCIceServer(**server)
+                    for server in self._ice_servers
+                ]
+            )
+        )
+        self._peer = peer
+
+        @peer.on("datachannel")
+        def on_datachannel(channel: Any) -> None:
+            self._logger.info("DataChannel open label=%s", channel.label)
+            channel.on("message", self.dispatch)
+
+            @channel.on("close")
+            def on_close() -> None:
+                if peer is self._peer:
+                    self._set_connected(False)
+
+        @peer.on("connectionstatechange")
+        async def on_state_change() -> None:
+            self._logger.info("WebRTC connection state: %s", peer.connectionState)
+            if peer is self._peer:
+                self._set_connected(peer.connectionState == "connected")
+            if peer.connectionState == "failed":
+                await peer.close()
+
+        await peer.setRemoteDescription(
+            RTCSessionDescription(sdp=offer_sdp, type="offer")
+        )
+        # aiortc gathers all ICE candidates before setLocalDescription returns.
+        await peer.setLocalDescription(await peer.createAnswer())
+        return peer.localDescription.sdp
+
+
+class RelayWebRtcSubscriber(WebRtcSubscriber):
+    """Takes offers by polling the relay API of the web app."""
+
+    def __init__(
+        self,
+        bindings: Iterable[StreamBinding],
+        signaling: SignalingClient,
+        *,
+        ice_servers: Sequence[str | Mapping[str, str]] = DEFAULT_ICE_SERVERS,
+        poll_interval_s: float = DEFAULT_POLL_INTERVAL_S,
+        logger: logging.Logger | None = None,
+    ) -> None:
+        super().__init__(bindings, ice_servers=ice_servers, logger=logger)
+        self._signaling = signaling
+        self._poll_interval_s = poll_interval_s
+        self._connected = False
+        self._fast_until = 0.0
+        self._wake: asyncio.Event | None = None
+        self._logged_interval: float | None = None
+
     def poll_interval(self, now: float) -> float:
         """Seconds until the next poll, given the connection state."""
         if self._connected:
@@ -310,60 +412,6 @@ class WebRtcSubscriber:
         finally:
             await self._close_peer()
 
-    async def _close_peer(self) -> None:
-        peer, self._peer = self._peer, None
-        self._set_connected(False)
-        if peer is not None:
-            await peer.close()
-
     async def _answer(self, offer: dict[str, str]) -> None:
         sdp = await self._create_answer(offer["sdp"])
         await asyncio.to_thread(self._signaling.post_answer, offer["id"], sdp)
-
-    async def _create_answer(self, offer_sdp: str) -> str:
-        """Replace the current peer with one that answers ``offer_sdp``."""
-        from aiortc import (
-            RTCConfiguration,
-            RTCIceServer,
-            RTCPeerConnection,
-            RTCSessionDescription,
-        )
-
-        await self._close_peer()
-        # An empty list (not None) disables aiortc's default STUN server.
-        peer = RTCPeerConnection(
-            RTCConfiguration(
-                iceServers=[
-                    RTCIceServer(urls=server)
-                    if isinstance(server, str)
-                    else RTCIceServer(**server)
-                    for server in self._ice_servers
-                ]
-            )
-        )
-        self._peer = peer
-
-        @peer.on("datachannel")
-        def on_datachannel(channel: Any) -> None:
-            self._logger.info("DataChannel open label=%s", channel.label)
-            channel.on("message", self.dispatch)
-
-            @channel.on("close")
-            def on_close() -> None:
-                if peer is self._peer:
-                    self._set_connected(False)
-
-        @peer.on("connectionstatechange")
-        async def on_state_change() -> None:
-            self._logger.info("WebRTC connection state: %s", peer.connectionState)
-            if peer is self._peer:
-                self._set_connected(peer.connectionState == "connected")
-            if peer.connectionState == "failed":
-                await peer.close()
-
-        await peer.setRemoteDescription(
-            RTCSessionDescription(sdp=offer_sdp, type="offer")
-        )
-        # aiortc gathers all ICE candidates before setLocalDescription returns.
-        await peer.setLocalDescription(await peer.createAnswer())
-        return peer.localDescription.sdp

@@ -9,7 +9,6 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
-import secrets
 import socket
 import threading
 import time
@@ -18,13 +17,14 @@ from typing import Any, Iterable
 
 from .node import StreamBinding
 from .webrtc import (
-    MAX_SEEN_OFFERS,
-    ROOM_ALPHABET,
     SECRET_LENGTH,
     SECRET_PATTERN,
+    OfferGuard,
+    ReplayedOffer,
     WebRtcSubscriber,
+    WrongKey,
+    random_code,
     sign_sdp,
-    verify_sdp,
 )
 
 DEFAULT_SIGNAL_HOST = "0.0.0.0"
@@ -40,7 +40,7 @@ _SOCKET_TIMEOUT_S = 10.0
 
 
 def generate_key() -> str:
-    return "".join(secrets.choice(ROOM_ALPHABET) for _ in range(SECRET_LENGTH))
+    return random_code(SECRET_LENGTH)
 
 
 def lan_addresses() -> list[str]:
@@ -113,7 +113,7 @@ class _Handler(BaseHTTPRequestHandler):
         allowed = self.server.subscriber.allow_origin
         if allowed == "*" or self.headers.get("Origin") == allowed:
             self.send_header("Access-Control-Allow-Origin", allowed)
-            self.send_header("Access-Control-Allow-Methods", "GET, POST, OPTIONS")
+            self.send_header("Access-Control-Allow-Methods", "POST, OPTIONS")
             self.send_header("Access-Control-Allow-Headers", "content-type")
             # Older Chrome (Private Network Access) asks for this on preflight.
             self.send_header("Access-Control-Allow-Private-Network", "true")
@@ -129,12 +129,6 @@ class _Handler(BaseHTTPRequestHandler):
 
     def do_OPTIONS(self) -> None:  # noqa: N802 (http.server naming)
         self._reply(204)
-
-    def do_GET(self) -> None:  # noqa: N802
-        if self.path == "/health":
-            self._reply(200, {"ok": True})
-        else:
-            self._reply(404, {"error": "Not found"})
 
     def do_POST(self) -> None:  # noqa: N802
         if self.path != "/offer":
@@ -165,20 +159,19 @@ class LocalWebRtcSubscriber(WebRtcSubscriber):
     ) -> None:
         if not SECRET_PATTERN.fullmatch(key):
             raise ValueError("key must be 26-128 letters and digits")
-        super().__init__(bindings, None, ice_servers=ice_servers, logger=logger)
+        super().__init__(bindings, ice_servers=ice_servers, logger=logger)
         self.allow_origin = allow_origin
         self._key = key
         self._limiter = RateLimiter()
-        self._seen: dict[str, None] = {}
-        self._seen_lock = threading.Lock()
-        self._offer_lock: asyncio.Lock | None = None
+        self._guard = OfferGuard(key)
+        # Offers arrive on separate HTTP threads; answer one at a time.
+        self._offer_lock = threading.Lock()
         server_class = _Server6 if ":" in host else _Server
         self._server = server_class((host, port), _Handler)
         self._server.subscriber = self
         self.port: int = self._server.server_address[1]
 
     async def serve(self) -> None:
-        self._offer_lock = asyncio.Lock()
         thread = threading.Thread(
             target=self._server.serve_forever, name="webrtc-signaling", daemon=True
         )
@@ -192,12 +185,6 @@ class LocalWebRtcSubscriber(WebRtcSubscriber):
     def close(self) -> None:
         super().close()
         self._server.server_close()
-
-    async def _locked_answer(self, sdp: str) -> str:
-        if self._offer_lock is None:
-            raise RuntimeError("signaling is not running")
-        async with self._offer_lock:
-            return await self._create_answer(sdp)
 
     def handle_offer(
         self, client: str, content_length: str | None, read: Any
@@ -221,24 +208,24 @@ class LocalWebRtcSubscriber(WebRtcSubscriber):
             sdp.encode("utf-8")  # lone surrogates cannot be signed
         except (ValueError, TypeError, KeyError, RecursionError):
             return 400, {"error": "Expected a JSON body with sdp and mac"}, {}
-        if not verify_sdp(self._key, "offer", sdp, mac):
+        try:
+            self._guard.check(sdp, mac)
+        except WrongKey:
             self._limiter.failed(client, now)
             self._warn(f"Rejected an offer with a wrong key from {client}")
             return 403, {"error": "Wrong key"}, {}
-        with self._seen_lock:
-            # A captured offer must not be able to replace the connection later.
-            if mac in self._seen:
-                return 409, {"error": "Offer was already used"}, {}
-            self._seen[mac] = None
-            if len(self._seen) > MAX_SEEN_OFFERS:
-                del self._seen[next(iter(self._seen))]
+        except ReplayedOffer:
+            return 409, {"error": "Offer was already used"}, {}
         if self._loop is None:
             return 503, {"error": "Not ready"}, {}
-        future = asyncio.run_coroutine_threadsafe(self._locked_answer(sdp), self._loop)
-        try:
-            answer = future.result(timeout=_ANSWER_TIMEOUT_S)
-        except Exception as exc:
-            future.cancel()
-            self._warn(f"WebRTC connection failed: {exc!r}")
-            return 500, {"error": "Could not answer the offer"}, {}
+        with self._offer_lock:
+            future = asyncio.run_coroutine_threadsafe(
+                self._create_answer(sdp), self._loop
+            )
+            try:
+                answer = future.result(timeout=_ANSWER_TIMEOUT_S)
+            except Exception as exc:
+                future.cancel()
+                self._warn(f"WebRTC connection failed: {exc!r}")
+                return 500, {"error": "Could not answer the offer"}, {}
         return 200, {"sdp": answer, "mac": sign_sdp(self._key, "answer", answer)}, {}

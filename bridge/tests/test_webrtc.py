@@ -5,12 +5,13 @@ import json
 from typing import Any
 
 import pytest
+from fakes import FakePublisherFactory
 
 from bridge.node import BridgeNode, StreamBinding
 from bridge.webrtc import (
     ROOM_PATTERN,
+    RelayWebRtcSubscriber,
     SignalingClient,
-    WebRtcSubscriber,
     generate_pairing_code,
     parse_pairing_code,
     sign_sdp,
@@ -18,25 +19,9 @@ from bridge.webrtc import (
 )
 
 
-class FakePublisher:
-    def __init__(self) -> None:
-        self.messages: list[Any] = []
-
-    def publish(self, message: Any) -> None:
-        self.messages.append(message)
-
-
-class FakePublisherFactory:
-    def __init__(self) -> None:
-        self.publishers: dict[str, FakePublisher] = {}
-
-    def create_publisher(self, topic: str, message_type: str, **_: Any) -> FakePublisher:
-        return self.publishers.setdefault(topic, FakePublisher())
-
-
-def _start_bridge() -> tuple[WebRtcSubscriber, FakePublisherFactory]:
+def _start_bridge() -> tuple[RelayWebRtcSubscriber, FakePublisherFactory]:
     bindings = [StreamBinding("joy", "custom/key", "/joy")]
-    subscriber = WebRtcSubscriber(
+    subscriber = RelayWebRtcSubscriber(
         bindings, SignalingClient("http://localhost:1", generate_pairing_code())
     )
     factory = FakePublisherFactory()

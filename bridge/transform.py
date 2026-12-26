@@ -123,7 +123,7 @@ def _transform_camera(payload: Mapping[str, Any]) -> dict[str, Any]:
         "height": height,
         "step": step,
         "is_bigendian": 0,
-        "data": list(image_data),
+        "data": image_data,
     }
 
 

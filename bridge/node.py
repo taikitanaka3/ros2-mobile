@@ -124,8 +124,8 @@ class BridgeNode:
         )
         self._error_log_cooldown_s = error_log_cooldown_s
         self._routes: dict[str, RouteState] = {}
-        # (zenoh_topic, message_type) -> publisher, for camera streams
-        self._camera_publishers: dict[tuple[str, str], RosPublisher] = {}
+        # (zenoh_topic, message_type, qos, depth) -> publisher, for camera streams
+        self._camera_publishers: dict[tuple[str, str, str, int], RosPublisher] = {}
         self._counters: dict[str, _StreamCounters] = {}
         # track which bindings failed to register so stop() can report them
         self._failed_bindings: list[tuple[StreamBinding, Exception]] = []
@@ -265,12 +265,8 @@ class BridgeNode:
                     requested_qos != route.qos_profile
                     or requested_queue != route.queue_size
                 ):
-                    if route.publisher is None:
-                        publisher = None
-                        for key in list(self._camera_publishers):
-                            if key[0] == zenoh_topic:
-                                del self._camera_publishers[key]
-                    else:
+                    publisher = None  # camera publishers are cached by QoS
+                    if route.publisher is not None:
                         publisher = self._publisher_factory.create_publisher(
                             route.ros_topic,
                             route.message_type,
@@ -346,7 +342,7 @@ class BridgeNode:
     ) -> RosPublisher:
         compressed = "format" in message
         message_type = COMPRESSED_IMAGE_TYPE if compressed else route.message_type
-        key = (zenoh_topic, message_type)
+        key = (zenoh_topic, message_type, route.qos_profile, route.queue_size)
         publisher = self._camera_publishers.get(key)
         if publisher is None:
             # image_transport convention: <base topic>/compressed

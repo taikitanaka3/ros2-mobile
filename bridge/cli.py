@@ -20,6 +20,7 @@ from .webrtc import (
     DEFAULT_ICE_SERVERS,
     DEFAULT_POLL_INTERVAL_S,
     SECRET_PATTERN,
+    RelayWebRtcSubscriber,
     SignalingClient,
     WebRtcSubscriber,
     generate_pairing_code,
@@ -421,6 +422,9 @@ class _ZenohSubscriberAdapter:
         )
         self._handles.append(handle)
 
+    def start(self) -> None:
+        """Zenoh delivers as soon as a subscription is declared."""
+
     def close(self) -> None:
         for handle in self._handles:
             undeclare = getattr(handle, "undeclare", None)
@@ -515,7 +519,7 @@ def _create_webrtc_subscriber(args: argparse.Namespace) -> WebRtcSubscriber:
         file=sys.stderr,
         flush=True,
     )
-    return WebRtcSubscriber(
+    return RelayWebRtcSubscriber(
         args.binding,
         SignalingClient(base_url, pairing_code),
         ice_servers=ice_servers,
@@ -668,8 +672,7 @@ def run(argv: Sequence[str] | None = None) -> int:
             default_queue_size=args.queue_size,
         )
         bridge_node.start()
-        if isinstance(subscriber, WebRtcSubscriber):
-            subscriber.start()
+        subscriber.start()
         LOGGER.info("Bridge started with %d binding(s)", len(args.binding))
         rclpy.spin(ros_node)
         return 0

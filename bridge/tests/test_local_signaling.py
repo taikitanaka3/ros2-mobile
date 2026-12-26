@@ -53,19 +53,19 @@ def _offer(sdp: str = SDP, key: str = KEY) -> dict[str, str]:
     return {"sdp": sdp, "mac": sign_sdp(key, "offer", sdp)}
 
 
-def test_preflight_and_health(server: Any) -> None:
+def test_preflight(server: Any) -> None:
     status, headers, _ = _call(server, "/offer", method="OPTIONS")
     assert status == 204
     assert headers["Access-Control-Allow-Origin"] == "*"
     assert headers["Access-Control-Allow-Headers"] == "content-type"
     assert headers["Access-Control-Allow-Private-Network"] == "true"
-    assert _call(server, "/health")[0] == 200
-    assert _call(server, "/other")[0] == 404
+    assert _call(server, "/other", {})[0] == 404
 
 
 def test_restricted_origin(server: Any) -> None:
     server.allow_origin = "https://other.example"
-    assert _call(server, "/health")[1]["Access-Control-Allow-Origin"] is None
+    headers = _call(server, "/offer", method="OPTIONS")[1]
+    assert headers["Access-Control-Allow-Origin"] is None
 
 
 def test_authentic_offer_gets_an_authentic_answer(server: Any) -> None:
