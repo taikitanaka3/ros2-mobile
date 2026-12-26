@@ -72,6 +72,22 @@ phone on USB can use `adb reverse tcp:8787 tcp:8787` with the bridge URL
 UDP, so the phone and host must still be IP-reachable. A USB cable alone, without
 WiFi or tethering, is not enough (aiortc offers no ICE-TCP candidates).
 
+### Joystick release
+
+A `Joy` consumer keeps acting on the last message, and the browser may not be able
+to send a final one (joystick turned off, browser killed, network lost). So if the
+last joystick message had a stick or button held, the bridge publishes one neutral
+`Joy` (all axes and buttons 0) when the connection closes or is replaced, or when
+no joystick message arrives for `--joy-timeout` seconds (default 0.5; `0` turns
+the whole feature off). The wait is stretched to three times the recent message
+interval, up to 3 s, for slow joystick rates, and is 3 s until the rate is known.
+This applies to WebRTC only.
+
+This is a best-effort aid, not a safety stop: it does nothing if the bridge or its
+host stops, or if the neutral message is lost on the ROS side (the default QoS is
+best effort). The robot still needs its own command timeout, e.g. on `cmd_vel`,
+and an emergency stop.
+
 ### Relay mode
 
 For browsers that do not allow a page to reach the local network (such as iOS

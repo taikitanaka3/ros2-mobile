@@ -4,10 +4,12 @@ import argparse
 import array
 import importlib
 import logging
+import math
 import os
 import sys
 from typing import Any, Mapping, Sequence
 
+from .joy_watchdog import DEFAULT_JOY_TIMEOUT_S
 from .node import BridgeNode, ROS_MESSAGE_TYPES, StreamBinding
 from .local_signaling import (
     DEFAULT_SIGNAL_HOST,
@@ -186,6 +188,17 @@ def build_parser() -> argparse.ArgumentParser:
         help=(
             "webrtc: fast signaling poll period in seconds, used for 5 minutes "
             "after start or disconnect (then 10 s; 30 s while connected)."
+        ),
+    )
+    parser.add_argument(
+        "--joy-timeout",
+        type=float,
+        default=DEFAULT_JOY_TIMEOUT_S,
+        metavar="SEC",
+        help=(
+            "webrtc: publish a neutral Joy after this many seconds without one "
+            "while a stick or button is held (default: "
+            f"{DEFAULT_JOY_TIMEOUT_S}; longer for slow joystick rates; 0 disables)."
         ),
     )
     parser.add_argument(
@@ -471,6 +484,7 @@ def _create_local_subscriber(args: argparse.Namespace) -> LocalWebRtcSubscriber:
         allow_origin=args.allow_origin,
         ice_servers=_webrtc_ice_servers(args, ()),
         logger=LOGGER,
+        joy_timeout_s=args.joy_timeout,
     )
     if args.signal_host in ("0.0.0.0", "::"):
         addresses = lan_addresses() or ["127.0.0.1"]
@@ -525,6 +539,7 @@ def _create_webrtc_subscriber(args: argparse.Namespace) -> WebRtcSubscriber:
         ice_servers=ice_servers,
         poll_interval_s=args.poll_interval,
         logger=LOGGER,
+        joy_timeout_s=args.joy_timeout,
     )
 
 
@@ -612,6 +627,8 @@ def run(argv: Sequence[str] | None = None) -> int:
                 )
         if args.poll_interval < 1:
             parser.error("--poll-interval must be at least 1")
+        if not (math.isfinite(args.joy_timeout) and args.joy_timeout >= 0):
+            parser.error("--joy-timeout must be 0 or more seconds")
 
     _configure_logging(args.log_level)
 

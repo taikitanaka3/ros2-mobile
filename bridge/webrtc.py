@@ -32,6 +32,7 @@ import urllib.request
 from typing import Any, Iterable, Mapping, Sequence
 
 from .interfaces import MessageCallback
+from .joy_watchdog import DEFAULT_JOY_TIMEOUT_S, JoyWatchdog
 from .node import StreamBinding
 
 LOGGER = logging.getLogger(__name__)
@@ -189,7 +190,11 @@ class WebRtcSubscriber(abc.ABC):
         *,
         ice_servers: Sequence[str | Mapping[str, str]] = DEFAULT_ICE_SERVERS,
         logger: logging.Logger | None = None,
+        joy_timeout_s: float = DEFAULT_JOY_TIMEOUT_S,
     ) -> None:
+        self._joy_watchdog = JoyWatchdog(
+            lambda payload: self._deliver("joy", payload), joy_timeout_s
+        )
         self._streams = {b.zenoh_topic: b.stream for b in bindings}
         self._callbacks: dict[str, list[MessageCallback]] = {}
         self._ice_servers = list(ice_servers)
@@ -224,6 +229,11 @@ class WebRtcSubscriber(abc.ABC):
         except (ValueError, TypeError, KeyError, RecursionError) as exc:
             self._warn(f"Ignoring malformed WebRTC message: {exc}")
             return
+        self._deliver(stream, payload)
+        if stream == "joy" and stream in self._callbacks:
+            self._joy_watchdog.feed(payload)
+
+    def _deliver(self, stream: str, payload: dict[str, Any]) -> None:
         # Streams without a binding are dropped, like unsubscribed Zenoh keys.
         for callback in self._callbacks.get(stream, ()):
             callback(payload)
@@ -283,6 +293,8 @@ class WebRtcSubscriber(abc.ABC):
     async def _close_peer(self) -> None:
         peer, self._peer = self._peer, None
         self._set_connected(False)
+        # Before a replacement can send anything.
+        self._joy_watchdog.reset()
         if peer is not None:
             await peer.close()
 
@@ -312,18 +324,26 @@ class WebRtcSubscriber(abc.ABC):
         @peer.on("datachannel")
         def on_datachannel(channel: Any) -> None:
             self._logger.info("DataChannel open label=%s", channel.label)
-            channel.on("message", self.dispatch)
+
+            @channel.on("message")
+            def on_message(message: Any) -> None:
+                # A replaced peer must not move the robot while it closes.
+                if peer is self._peer:
+                    self.dispatch(message)
 
             @channel.on("close")
             def on_close() -> None:
                 if peer is self._peer:
                     self._set_connected(False)
+                    self._joy_watchdog.flush()
 
         @peer.on("connectionstatechange")
         async def on_state_change() -> None:
             self._logger.info("WebRTC connection state: %s", peer.connectionState)
             if peer is self._peer:
                 self._set_connected(peer.connectionState == "connected")
+                if peer.connectionState in ("failed", "closed"):
+                    self._joy_watchdog.flush()
             if peer.connectionState == "failed":
                 await peer.close()
 
@@ -346,8 +366,14 @@ class RelayWebRtcSubscriber(WebRtcSubscriber):
         ice_servers: Sequence[str | Mapping[str, str]] = DEFAULT_ICE_SERVERS,
         poll_interval_s: float = DEFAULT_POLL_INTERVAL_S,
         logger: logging.Logger | None = None,
+        joy_timeout_s: float = DEFAULT_JOY_TIMEOUT_S,
     ) -> None:
-        super().__init__(bindings, ice_servers=ice_servers, logger=logger)
+        super().__init__(
+            bindings,
+            ice_servers=ice_servers,
+            logger=logger,
+            joy_timeout_s=joy_timeout_s,
+        )
         self._signaling = signaling
         self._poll_interval_s = poll_interval_s
         self._connected = False

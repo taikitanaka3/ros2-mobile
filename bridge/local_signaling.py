@@ -15,6 +15,7 @@ import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from typing import Any, Iterable
 
+from .joy_watchdog import DEFAULT_JOY_TIMEOUT_S
 from .node import StreamBinding
 from .webrtc import (
     SECRET_LENGTH,
@@ -156,10 +157,16 @@ class LocalWebRtcSubscriber(WebRtcSubscriber):
         allow_origin: str = "*",
         ice_servers: Any = (),
         logger: logging.Logger | None = None,
+        joy_timeout_s: float = DEFAULT_JOY_TIMEOUT_S,
     ) -> None:
         if not SECRET_PATTERN.fullmatch(key):
             raise ValueError("key must be 26-128 letters and digits")
-        super().__init__(bindings, ice_servers=ice_servers, logger=logger)
+        super().__init__(
+            bindings,
+            ice_servers=ice_servers,
+            logger=logger,
+            joy_timeout_s=joy_timeout_s,
+        )
         self.allow_origin = allow_origin
         self._key = key
         self._limiter = RateLimiter()
