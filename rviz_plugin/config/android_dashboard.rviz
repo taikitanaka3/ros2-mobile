@@ -72,7 +72,7 @@ Visualization Manager:
         Durability Policy: Volatile
         History Policy: Keep Last
         Reliability Policy: Best Effort
-        Value: /ros2mobile/camera/image_raw
+        Value: /ros2mobile/camera/image_raw/compressed
       Value: true
     - Class: rviz_default_plugins/Image
       Enabled: true
@@ -86,7 +86,7 @@ Visualization Manager:
         Durability Policy: Volatile
         History Policy: Keep Last
         Reliability Policy: Best Effort
-        Value: /ros2mobile/front_camera/image_raw
+        Value: /ros2mobile/front_camera/image_raw/compressed
       Value: true
     - Alpha: 0.5
       Cell Size: 1

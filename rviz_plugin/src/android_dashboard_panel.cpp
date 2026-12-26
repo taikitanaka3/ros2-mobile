@@ -168,10 +168,12 @@ AndroidDashboardPanel::~AndroidDashboardPanel()
     gps_sub_.reset();
     battery_sub_.reset();
     camera_sub_.reset();
+    camera_compressed_sub_.reset();
     joy_sub_.reset();
     mag_sub_.reset();
     baro_sub_.reset();
     front_camera_sub_.reset();
+    front_camera_compressed_sub_.reset();
     thermal_sub_.reset();
     ir_sub_.reset();
 
@@ -619,6 +621,18 @@ void AndroidDashboardPanel::subscribeAll()
     }
 
     try {
+        camera_compressed_sub_ = node_->create_subscription<sensor_msgs::msg::CompressedImage>(
+            pfx + "/camera/image_raw/compressed", qos,
+            [this](const sensor_msgs::msg::CompressedImage::SharedPtr msg) {
+                if (!shutting_down_ && msg) {
+                    camera_state_.recordMessage();
+                }
+            });
+    } catch (...) {
+        camera_compressed_sub_.reset();
+    }
+
+    try {
         joy_sub_ = node_->create_subscription<sensor_msgs::msg::Joy>(
             pfx + "/joy", qos,
             std::bind(&AndroidDashboardPanel::onJoy, this, std::placeholders::_1));
@@ -651,6 +665,18 @@ void AndroidDashboardPanel::subscribeAll()
     }
 
     try {
+        front_camera_compressed_sub_ = node_->create_subscription<sensor_msgs::msg::CompressedImage>(
+            pfx + "/front_camera/image_raw/compressed", qos,
+            [this](const sensor_msgs::msg::CompressedImage::SharedPtr msg) {
+                if (!shutting_down_ && msg) {
+                    front_camera_state_.recordMessage();
+                }
+            });
+    } catch (...) {
+        front_camera_compressed_sub_.reset();
+    }
+
+    try {
         thermal_sub_ = node_->create_subscription<std_msgs::msg::Float32>(
             pfx + "/thermal", qos,
             std::bind(&AndroidDashboardPanel::onThermal, this, std::placeholders::_1));
@@ -674,10 +700,12 @@ void AndroidDashboardPanel::resubscribeAll()
     gps_sub_.reset();
     battery_sub_.reset();
     camera_sub_.reset();
+    camera_compressed_sub_.reset();
     joy_sub_.reset();
     mag_sub_.reset();
     baro_sub_.reset();
     front_camera_sub_.reset();
+    front_camera_compressed_sub_.reset();
     thermal_sub_.reset();
     ir_sub_.reset();
 

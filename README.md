@@ -124,9 +124,10 @@ only.
 **Behaviour change:** JPEG and PNG frames, from the Android app as well as the
 browser, are now published as `CompressedImage` on `<topic>/compressed` instead of
 `Image` on `<topic>`. Raw encodings are still published as `Image` on `<topic>`.
-The bundled RViz plugin and `android_dashboard.rviz` still subscribe to `Image` on
-`image_raw`, so they do not show compressed frames. Republish them with
-`image_transport`, or subscribe to the compressed topic.
+The bundled RViz panels subscribe to both, and `android_dashboard.rviz` displays
+the compressed topics. RViz needs `compressed_image_transport` to draw them
+(`sudo apt install ros-jazzy-compressed-image-transport`). To display raw `Image`
+frames instead, set the Image display's topic back to `.../image_raw`.
 
 ## License
 

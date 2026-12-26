@@ -10,6 +10,7 @@
 #include <sensor_msgs/msg/imu.hpp>
 #include <sensor_msgs/msg/nav_sat_fix.hpp>
 #include <sensor_msgs/msg/battery_state.hpp>
+#include <sensor_msgs/msg/compressed_image.hpp>
 #include <sensor_msgs/msg/image.hpp>
 #include <sensor_msgs/msg/joy.hpp>
 #include <sensor_msgs/msg/magnetic_field.hpp>
@@ -150,10 +151,12 @@ private:
     rclcpp::Subscription<sensor_msgs::msg::NavSatFix>::SharedPtr gps_sub_;
     rclcpp::Subscription<sensor_msgs::msg::BatteryState>::SharedPtr battery_sub_;
     rclcpp::Subscription<sensor_msgs::msg::Image>::SharedPtr camera_sub_;
+    rclcpp::Subscription<sensor_msgs::msg::CompressedImage>::SharedPtr camera_compressed_sub_;
     rclcpp::Subscription<sensor_msgs::msg::Joy>::SharedPtr joy_sub_;
     rclcpp::Subscription<sensor_msgs::msg::MagneticField>::SharedPtr mag_sub_;
     rclcpp::Subscription<sensor_msgs::msg::FluidPressure>::SharedPtr baro_sub_;
     rclcpp::Subscription<sensor_msgs::msg::Image>::SharedPtr front_camera_sub_;
+    rclcpp::Subscription<sensor_msgs::msg::CompressedImage>::SharedPtr front_camera_compressed_sub_;
     rclcpp::Subscription<std_msgs::msg::Float32>::SharedPtr thermal_sub_;
     rclcpp::Subscription<sensor_msgs::msg::Range>::SharedPtr ir_sub_;
 

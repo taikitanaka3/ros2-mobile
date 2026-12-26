@@ -56,7 +56,8 @@ are listed in the repository README.
 
 Camera frames (JPEG/PNG, from either app) are published as
 `sensor_msgs/CompressedImage` on `.../image_raw/compressed`. This changed: they
-were previously declared as `Image` on `.../image_raw`.
+were previously declared as `Image` on `.../image_raw`. To see them in RViz,
+install `ros-jazzy-compressed-image-transport`.
 
 ### Verify
 

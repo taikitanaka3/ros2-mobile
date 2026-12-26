@@ -16,6 +16,7 @@
 
 #include <rclcpp/rclcpp.hpp>
 #include <sensor_msgs/msg/imu.hpp>
+#include <sensor_msgs/msg/compressed_image.hpp>
 #include <sensor_msgs/msg/image.hpp>
 #include <sensor_msgs/msg/nav_sat_fix.hpp>
 #include <rviz_common/panel.hpp>
@@ -150,9 +151,15 @@ private:
     void subscribeTopics();
     void onTopicChanged();
     void onMessage(const sensor_msgs::msg::Image::SharedPtr msg);
+    void onCompressedMessage(const sensor_msgs::msg::CompressedImage::SharedPtr msg);
+    void recordArrival();
+    void showMessage(const QString &summary, const QString &details);
     void updateStatusLabel();
     static QString formatCameraMessage(const sensor_msgs::msg::Image &msg);
     static QString formatCameraSummary(const sensor_msgs::msg::Image &msg, double rate_hz);
+    static QString formatCompressedMessage(const sensor_msgs::msg::CompressedImage &msg);
+    static QString formatCompressedSummary(
+        const sensor_msgs::msg::CompressedImage &msg, double rate_hz);
 
     QString topic_{"/ros2mobile/camera/image_raw"};
 
@@ -164,6 +171,7 @@ private:
     rclcpp::Node::SharedPtr node_;
     rclcpp::executors::SingleThreadedExecutor executor_;
     rclcpp::Subscription<sensor_msgs::msg::Image>::SharedPtr camera_subscription_;
+    rclcpp::Subscription<sensor_msgs::msg::CompressedImage>::SharedPtr compressed_subscription_;
     QTimer *spin_timer_{nullptr};
     QMetaObject::Connection spin_connection_;
     int message_count_{0};

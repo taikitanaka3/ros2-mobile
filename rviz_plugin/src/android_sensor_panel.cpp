@@ -887,6 +887,7 @@ void AndroidCameraPanel::initializeNode()
 void AndroidCameraPanel::stopSubscription()
 {
     camera_subscription_.reset();
+    compressed_subscription_.reset();
     subscribed_topic_.clear();
 }
 
@@ -909,11 +910,19 @@ void AndroidCameraPanel::subscribeTopics()
                 rclcpp::QoS(10).best_effort(),
                 std::bind(&AndroidCameraPanel::onMessage, this, std::placeholders::_1)
             );
+            // JPEG/PNG frames arrive on the image_transport companion topic.
+            compressed_subscription_ =
+                node_->create_subscription<sensor_msgs::msg::CompressedImage>(
+                topic_.toStdString() + "/compressed",
+                rclcpp::QoS(10).best_effort(),
+                std::bind(&AndroidCameraPanel::onCompressedMessage, this, std::placeholders::_1)
+                );
             if (status_label_) {
                 status_label_->setText(QString("Subscribing to Camera topic: %1").arg(topic_));
             }
         } catch (...) {
             camera_subscription_.reset();
+            compressed_subscription_.reset();
             if (status_label_) {
                 status_label_->setText(QString("Failed to subscribe Camera: %1").arg(topic_));
             }
@@ -943,6 +952,22 @@ void AndroidCameraPanel::onMessage(const sensor_msgs::msg::Image::SharedPtr msg)
     if (shutting_down_ || !summary_label_ || !data_label_ || !msg) {
         return;
     }
+    recordArrival();
+    showMessage(formatCameraSummary(*msg, message_rate_hz_), formatCameraMessage(*msg));
+}
+
+void AndroidCameraPanel::onCompressedMessage(
+    const sensor_msgs::msg::CompressedImage::SharedPtr msg)
+{
+    if (shutting_down_ || !summary_label_ || !data_label_ || !msg) {
+        return;
+    }
+    recordArrival();
+    showMessage(formatCompressedSummary(*msg, message_rate_hz_), formatCompressedMessage(*msg));
+}
+
+void AndroidCameraPanel::recordArrival()
+{
     const auto now = std::chrono::steady_clock::now();
 
     // Sliding-window Hz: store arrival time, then compute over window
@@ -963,8 +988,11 @@ void AndroidCameraPanel::onMessage(const sensor_msgs::msg::Image::SharedPtr msg)
 
     last_message_time_ = now;
     has_message_ = true;
+}
 
-    summary_label_->setText(formatCameraSummary(*msg, message_rate_hz_));
+void AndroidCameraPanel::showMessage(const QString &summary, const QString &details)
+{
+    summary_label_->setText(summary);
     if (message_rate_hz_ >= 2.0) {
         applySummaryStyle(summary_label_, "#d1fae5", "#0f2e27", "#34d399");
     } else if (message_rate_hz_ >= 1.0) {
@@ -972,7 +1000,7 @@ void AndroidCameraPanel::onMessage(const sensor_msgs::msg::Image::SharedPtr msg)
     } else {
         applySummaryStyle(summary_label_, "#fecaca", "#341c1c", "#ef4444");
     }
-    data_label_->setText(formatCameraMessage(*msg));
+    data_label_->setText(details);
     message_count_++;
 }
 
@@ -1000,6 +1028,30 @@ QString AndroidCameraPanel::formatCameraSummary(const sensor_msgs::msg::Image &m
         .arg(msg.width)
         .arg(msg.height)
         .arg(QString::fromStdString(msg.encoding))
+        .arg(msg.data.size());
+}
+
+QString AndroidCameraPanel::formatCompressedMessage(
+    const sensor_msgs::msg::CompressedImage &msg)
+{
+    return QString("frame_id: %1\n"
+                   "stamp: %2\n"
+                   "format: %3\n"
+                   "data size: %4 bytes")
+        .arg(QString::fromStdString(msg.header.frame_id))
+        .arg(formatStamp(msg.header.stamp))
+        .arg(QString::fromStdString(msg.format))
+        .arg(msg.data.size());
+}
+
+QString AndroidCameraPanel::formatCompressedSummary(
+    const sensor_msgs::msg::CompressedImage &msg, double rate_hz)
+{
+    return QString(
+               "Rate: %1 Hz  |  %2\n"
+               "Data size: %3 bytes")
+        .arg(rate_hz, 0, 'f', 1)
+        .arg(QString::fromStdString(msg.format))
         .arg(msg.data.size());
 }
 
