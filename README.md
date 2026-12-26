@@ -5,7 +5,7 @@ Stream a phone's sensors to ROS 2 from the browser, over WebRTC.
 **[Documentation](https://taikitanaka3.github.io/ros2-mobile/)** | **[Privacy Policy](https://taikitanaka3.github.io/ros2-mobile/#/privacy-policy)**
 
 ```
-Web client (phone) ──WebRTC──▶ receive ──▶ parse ──▶ publish ──▶ ROS 2 topics ──▶ RViz 2
+Web client (phone) ──WebRTC──▶ receive ──▶ parse ──▶ output ──▶ ROS 2 topics ──▶ RViz 2
                            └──────────────── bridge ─────────────┘
 ```
 
@@ -13,19 +13,16 @@ To write your own sender, see the [protocol](docs/protocol.md).
 
 ## Quick Start
 
-You need ROS 2 (tested with Jazzy) on the host, and a compatible web client
-(served at `https://<app>` below).
+The bridge needs **no ROS 2 installation**: it publishes over DDS itself. You need
+[uv](https://docs.astral.sh/uv/) (or `pip`), Python 3.10 or later, and a
+compatible web client (served at `https://<app>` below).
 
 ```bash
-git clone https://github.com/taikitanaka3/ros2-mobile.git
-cd ros2-mobile
-source /opt/ros/jazzy/setup.bash
-sudo apt install python3-venv
-python3 -m venv --system-site-packages .venv   # keeps rclpy visible
-. .venv/bin/activate
-pip install -r bridge/requirements.txt
-python3 -m bridge --app-url https://<app>
+uvx --from git+https://github.com/taikitanaka3/ros2-mobile ros2mobile-bridge --app-url https://<app>
 ```
+
+On the ROS 2 side (Jazzy by default, `--ros-distro humble` for Humble) the topics
+appear as they would from any other node. Nothing needs to be installed there.
 
 1. Put the phone and the host on the same network (WiFi or USB tethering; it
    does not need internet access).
@@ -37,6 +34,86 @@ python3 -m bridge --app-url https://<app>
 The page is loaded from the internet; in this default (local) mode, signaling and
 sensor data stay on your network. The sensor data is peer to peer over UDP, so a
 container needs host networking.
+
+## Outputs
+
+`--output` chooses where the messages go; receiving and checking them is the same
+for all three.
+
+| `--output` | Needs | Use it for |
+|------------|-------|------------|
+| `dds` (default) | no ROS 2 | ROS 2 topics through Cyclone DDS |
+| `rclpy` | a sourced ROS 2 | ROS 2 topics through rclpy, and platforms without a `cyclonedds` wheel |
+| `json` | nothing else | one JSON line per message on standard output |
+
+### `dds`
+
+| Option | Meaning |
+|--------|---------|
+| `--ros-distro jazzy\|humble` | Distribution of the ROS 2 side (default `jazzy`) |
+| `--ros-domain-id N` | DDS domain (default: `ROS_DOMAIN_ID`, else 0) |
+| `--interface NAME\|IP` | Network interface (default: Cyclone DDS picks one) |
+| `--localhost-only` | This machine only; also set by `ROS_AUTOMATIC_DISCOVERY_RANGE=LOCALHOST` or `ROS_LOCALHOST_ONLY=1` |
+| `--peer IP` | Also look for ROS 2 at this address, repeatable, for networks without multicast |
+| `--msg-path DIR` | Your own `.msg` types (see below) |
+
+- The bridge sends large DDS fragments (`FragmentSize` 65000 B), without which
+  Fast DDS, the ROS 2 default, loses most best-effort images. A `CYCLONEDDS_URI`
+  of yours is applied on top of this, and the options above on top of it.
+- A reliable publisher never waits for a slow reader: a message that does not fit
+  in its queue is dropped.
+- The node shows up in `ros2 node list` with its topics. It has no parameters or
+  services.
+- If the topics do not show up, check the domain id and the firewall (DDS uses
+  multicast and UDP ports from 7400 up), run `ros2 daemon stop`, and name the
+  interface with `--interface`. A container needs host networking.
+- On Linux the wheels are for x86_64 with glibc. There are none for Linux aarch64
+  (Jetson, Raspberry Pi), so use `rclpy` there.
+
+### `rclpy`
+
+Uses the ROS 2 of the shell it runs in, so it goes into a virtual environment that
+can see it:
+
+```bash
+source /opt/ros/jazzy/setup.bash
+sudo apt install python3-venv
+python3 -m venv --system-site-packages .venv   # keeps rclpy visible
+. .venv/bin/activate
+pip install git+https://github.com/taikitanaka3/ros2-mobile
+ros2mobile-bridge --output rclpy --app-url https://<app>
+```
+
+### `json`
+
+```bash
+uvx --from git+https://github.com/taikitanaka3/ros2-mobile ros2mobile-bridge --output json --app-url https://<app> > phone.jsonl
+```
+
+Each line is `{"topic": ..., "type": ..., "message": {...}}` with the field names
+of the ROS message. Byte arrays (images) are written as `{"bytes": <length>}`;
+`--json-full-data` writes `{"base64": ...}` instead. The link, the QR code and the
+log go to standard error.
+
+## Your own messages
+
+A plugin file adds streams: a name, a JSON schema, a conversion, a message type
+and a topic. See [`examples/phone_status`](examples/phone_status).
+
+```bash
+git clone https://github.com/taikitanaka3/ros2-mobile.git
+cd ros2-mobile
+uv venv && uv pip install -e .
+.venv/bin/ros2mobile-bridge --plugin examples/phone_status/plugin.py \
+  --msg-path examples/phone_status/msgs
+# in another terminal, with the address and key the bridge printed
+.venv/bin/python examples/phone_status/send.py http://<host-ip>:8787 <key>
+```
+
+`--msg-path DIR` (for `dds`) reads every `<package>/msg/*.msg` under `DIR`, which
+may use the standard types. With `rclpy`, build and source the package instead;
+`json` needs no definition. The ROS 2 side needs the package built to read the
+topic. A plugin is run as Python code with your rights: load only your own.
 
 ## Local mode options
 
@@ -50,7 +127,7 @@ so it also ends up in captured output such as `docker logs`.
 
 | Option | Meaning |
 |--------|---------|
-| `--app-url URL` | Your web client, for the printed link and QR code (QR needs `segno`) |
+| `--app-url URL` | Your web client, for the printed link and QR code |
 | `--key KEY` | Fixed key, 26-128 letters/digits (also `ROS2MOBILE_KEY`); generated when omitted |
 | `--signal-host HOST` | Signaling listen address (default `0.0.0.0`) |
 | `--signal-port PORT` | Signaling port (default 8787) |
@@ -71,7 +148,7 @@ All streams are published by default. Use `--only STREAM` (repeatable) to publis
 some of them and `--topic STREAM=ROS_TOPIC` (repeatable) to rename one:
 
 ```bash
-python3 -m bridge --only imu --only joy --topic joy=/joy
+ros2mobile-bridge --only imu --only joy --topic joy=/joy
 ```
 
 | `STREAM` | ROS 2 Message Type | Default Topic |
@@ -88,7 +165,7 @@ python3 -m bridge --only imu --only joy --topic joy=/joy
 | `thermal` | `std_msgs/Float32` | `/ros2mobile/thermal` |
 
 A phone browser typically provides the first six. The bridge also accepts the
-others, in the format of [`bridge/schemas`](bridge/schemas).
+others, in the format of [`ros2mobile_bridge/schemas`](ros2mobile_bridge/schemas).
 
 Publisher QoS is set on the host with `--default-qos` (`best_effort` or
 `reliable`, default `best_effort`) and `--queue-size` (default 10). Messages
@@ -121,7 +198,7 @@ Safari), signaling can go through the web client's relay API instead. Both the h
 the phone then need internet access for the connection setup.
 
 ```bash
-python3 -m bridge --signaling-url https://<app>
+ros2mobile-bridge --signaling-url https://<app>
 ```
 
 Open the printed `https://<app>/?room=<id>#key=<secret>` link, or paste the
@@ -147,6 +224,17 @@ The host polls every 3 s for 5 minutes after start or disconnect, then every 10 
 Connecting across different networks needs relay mode and usually a TURN server
 you host yourself; none is provided.
 
+## Development
+
+```bash
+uv venv && uv pip install -e '.[test]' && .venv/bin/pytest
+```
+
+`python3 -m ros2mobile_bridge` is the same as the `ros2mobile-bridge` command.
+
 ## License
 
-MIT — see [LICENSE](LICENSE) for details.
+MIT — see [LICENSE](LICENSE) for details. Dependencies keep their own licenses,
+among them [Cyclone DDS Python](https://github.com/eclipse-cyclonedds/cyclonedds-python)
+(EPL-2.0 or BSD-3-Clause) and [rosbags](https://gitlab.com/ternaris/rosbags)
+(Apache-2.0).

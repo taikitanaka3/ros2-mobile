@@ -7,8 +7,8 @@ from typing import Any
 import pytest
 from fakes import FakePublisherFactory
 
-from bridge.node import BridgeNode
-from bridge.webrtc import (
+from ros2mobile_bridge.node import BridgeNode
+from ros2mobile_bridge.webrtc import (
     ROOM_PATTERN,
     RelayWebRtcReceiver,
     SignalingClient,

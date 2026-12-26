@@ -5,14 +5,14 @@ from typing import Any
 
 import pytest
 
-from bridge.local_signaling import (
+from ros2mobile_bridge.local_signaling import (
     MAX_BODY_BYTES,
     MAX_FAILURES_PER_WINDOW,
     LocalWebRtcReceiver,
     RateLimiter,
     generate_key,
 )
-from bridge.webrtc import sign_sdp, verify_sdp
+from ros2mobile_bridge.webrtc import sign_sdp, verify_sdp
 
 KEY = generate_key()
 SDP = "v=0\r\na=fingerprint:sha-256 AA\r\n"

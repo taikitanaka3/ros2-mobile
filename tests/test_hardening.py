@@ -10,9 +10,9 @@ import pytest
 from fakes import FakePublisherFactory
 from test_local_signaling import KEY, _call, _offer, server  # noqa: F401 (fixture)
 
-from bridge import cli, local_signaling
-from bridge.local_signaling import LocalWebRtcReceiver, generate_key
-from bridge.node import BridgeNode
+from ros2mobile_bridge import cli, local_signaling
+from ros2mobile_bridge.local_signaling import LocalWebRtcReceiver, generate_key
+from ros2mobile_bridge.node import BridgeNode
 
 # -- slow connections -------------------------------------------------------
 

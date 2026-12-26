@@ -367,7 +367,11 @@ class WebRtcReceiver(abc.ABC):
                 self._pending = None
             await peer.close()
             raise
-        return peer.localDescription.sdp
+        # aiortc before 1.16 (Python 3.10) says it takes 64 KiB messages only, less
+        # than a camera frame, though it reassembles larger ones all the same.
+        return peer.localDescription.sdp.replace(
+            "a=max-message-size:65536", "a=max-message-size:262144"
+        )
 
 
 class RelayWebRtcReceiver(WebRtcReceiver):

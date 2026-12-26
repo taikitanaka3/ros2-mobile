@@ -14,17 +14,11 @@ Use a phone's browser as a ROS 2 sensor hub.
 ## Quick Start
 
 No app install: the phone opens a compatible web client (`https://<app>`; to
-write one, see the [protocol](protocol.md)). On the host, with ROS 2 (tested with Jazzy):
+write one, see the [protocol](protocol.md)). The host needs no ROS 2
+installation, only [uv](https://docs.astral.sh/uv/) and Python 3.10 or later:
 
 ```bash
-git clone https://github.com/taikitanaka3/ros2-mobile.git
-cd ros2-mobile
-source /opt/ros/jazzy/setup.bash
-sudo apt install python3-venv
-python3 -m venv --system-site-packages .venv
-. .venv/bin/activate
-pip install -r bridge/requirements.txt
-python3 -m bridge --app-url https://<app>
+uvx --from git+https://github.com/taikitanaka3/ros2-mobile ros2mobile-bridge --app-url https://<app>
 ```
 
 With the phone on the same network, scan the QR code (or open the printed link),
@@ -33,6 +27,7 @@ lets anyone on the network publish to your topics.
 
 For browsers without local network access, such as iOS Safari, add
 `--signaling-url https://<app>` to pair through the client's relay instead. All options
+(other outputs, such as `rclpy` or JSON lines, Humble, your own message types)
 are listed in the [repository README](https://github.com/taikitanaka3/ros2-mobile#readme).
 
 Camera frames (JPEG/PNG) are published as `sensor_msgs/CompressedImage` on
@@ -40,6 +35,8 @@ Camera frames (JPEG/PNG) are published as `sensor_msgs/CompressedImage` on
 `ros-jazzy-compressed-image-transport`.
 
 ### Verify
+
+On a machine with ROS 2 (tested with Jazzy and Humble):
 
 ```bash
 ros2 topic list

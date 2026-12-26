@@ -18,11 +18,8 @@ from .local_signaling import (
     generate_key,
     lan_addresses,
 )
-from .ros import (
-    RosPublisherFactoryAdapter,
-    build_message_type_map,
-    load_rclpy_qos_module,
-)
+from .output import OutputUnavailable
+from .streams import Stream, load_plugin
 from .webrtc import (
     DEFAULT_ICE_SERVERS,
     DEFAULT_POLL_INTERVAL_S,
@@ -37,6 +34,18 @@ from .webrtc import (
 LOGGER = logging.getLogger(__name__)
 
 ALL_STREAMS = sorted(DEFAULT_TOPICS)
+OUTPUTS = ("dds", "rclpy", "json")
+# Not imported here: cyclonedds has no wheels for some platforms.
+ROS_DISTROS = ("jazzy", "humble")
+# options that mean nothing to the other outputs
+_OUTPUT_OPTIONS = {
+    "ros_distro": "dds",
+    "interface": "dds",
+    "localhost_only": "dds",
+    "peer": "dds",
+    "msg_path": "dds",
+    "json_full_data": "json",
+}
 _REMOVED_OPTIONS = {
     "--transport": "the bridge is WebRTC only; drop it",
     "--zenoh-endpoint": "the bridge is WebRTC only; drop it",
@@ -45,41 +54,77 @@ _REMOVED_OPTIONS = {
 }
 
 
-class RuntimeDependencyError(RuntimeError):
-    """Raised when required runtime dependencies are not installed."""
-
-
 class _Removed(argparse.Action):
     def __call__(self, parser: Any, namespace: Any, values: Any, option: Any = None) -> None:
         parser.error(f"{option} was removed: {_REMOVED_OPTIONS[option]}")
-
-
-def _parse_stream(value: str) -> str:
-    if value not in DEFAULT_TOPICS:
-        raise argparse.ArgumentTypeError(
-            f"Unsupported stream {value!r}. Known streams: {', '.join(ALL_STREAMS)}"
-        )
-    return value
 
 
 def _parse_topic(value: str) -> tuple[str, str]:
     stream, _, topic = value.partition("=")
     if not topic.strip():
         raise argparse.ArgumentTypeError("expected STREAM=ROS_TOPIC, e.g. joy=/joy")
-    return _parse_stream(stream.strip()), topic.strip()
+    return stream.strip(), topic.strip()
 
 
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
-        prog="python3 -m bridge",
+        prog="ros2mobile-bridge",
         description="Publishes sensor data from a web client (WebRTC) to ROS 2.",
     )
     for option in _REMOVED_OPTIONS:
         parser.add_argument(option, nargs="?", action=_Removed, help=argparse.SUPPRESS)
+    output = parser.add_argument_group("output")
+    output.add_argument(
+        "--output",
+        default="dds",
+        choices=OUTPUTS,
+        help=(
+            "dds: ROS 2 topics, no ROS installation needed (default); rclpy: a "
+            "sourced ROS 2; json: one line per message on standard output."
+        ),
+    )
+    output.add_argument(
+        "--ros-distro",
+        choices=ROS_DISTROS,
+        help="dds: distribution of the ROS 2 side (default: jazzy).",
+    )
+    network = output.add_mutually_exclusive_group()
+    network.add_argument(
+        "--interface",
+        metavar="NAME|IP",
+        help="dds: network interface to use (default: Cyclone DDS picks one).",
+    )
+    network.add_argument(
+        "--localhost-only",
+        action="store_true",
+        help="dds: talk to this machine only (also ROS_AUTOMATIC_DISCOVERY_RANGE).",
+    )
+    output.add_argument(
+        "--peer",
+        action="append",
+        metavar="IP",
+        help="dds: also look for ROS 2 at this address, repeatable (no multicast).",
+    )
+    output.add_argument(
+        "--msg-path",
+        action="append",
+        metavar="DIR",
+        help="dds: load <package>/msg/*.msg definitions found under DIR, repeatable.",
+    )
+    output.add_argument(
+        "--plugin",
+        action="append",
+        metavar="FILE",
+        help="add the streams of a Python file (see examples/); it is executed.",
+    )
+    output.add_argument(
+        "--json-full-data",
+        action="store_true",
+        help="json: write byte arrays as base64 instead of only their length.",
+    )
     parser.add_argument(
         "--only",
         action="append",
-        type=_parse_stream,
         metavar="STREAM",
         help=(
             "Publish only this stream, repeatable (default: all of "
@@ -176,7 +221,7 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument(
         "--ros-node-name",
         default="ros2mobile_bridge",
-        help="ROS2 node name used by the bridge.",
+        help="ROS 2 node name used by the bridge.",
     )
     parser.add_argument(
         "--queue-size",
@@ -216,23 +261,40 @@ def _parse_domain_id(value: str) -> int:
     return parsed
 
 
-def _load_runtime_dependencies() -> tuple[Any, Any, Any]:
-    """Return rclpy, sensor_msgs.msg and std_msgs.msg; also check aiortc."""
-    errors: list[str] = []
-    modules: dict[str, Any] = {}
-    for module_name in ("aiortc", "rclpy", "sensor_msgs.msg", "std_msgs.msg"):
-        try:
-            modules[module_name] = importlib.import_module(module_name)
-        except ImportError as exc:
-            hint = (
-                "`python3 -m pip install -r bridge/requirements.txt`"
-                if module_name == "aiortc"
-                else "install your ROS 2 distro and source setup.bash"
-            )
-            errors.append(f"- missing dependency {module_name!r}: {hint} ({exc})")
-    if errors:
-        raise RuntimeDependencyError("\n".join(errors))
-    return modules["rclpy"], modules["sensor_msgs.msg"], modules["std_msgs.msg"]
+def _open_output(args: argparse.Namespace) -> Any:
+    """The output asked for; it is imported only now, with what it needs."""
+    if args.output == "json":
+        from .json_output import JsonOutput
+
+        return JsonOutput(full_data=args.json_full_data)
+    if args.output == "rclpy":
+        if args.ros_domain_id is not None:
+            os.environ["ROS_DOMAIN_ID"] = str(args.ros_domain_id)
+        from .rclpy_output import RclpyOutput
+
+        return RclpyOutput(args.ros_node_name)
+    try:
+        from .dds_output import DdsOutput
+    except Exception as exc:  # missing wheel, or its C library fails to load
+        raise OutputUnavailable(
+            f"--output dds is not available here ({exc}). cyclonedds has no wheels "
+            "for some platforms, such as Linux aarch64: use --output rclpy with a "
+            "sourced ROS 2, or --output json."
+        ) from exc
+    localhost_only = (
+        args.localhost_only
+        or os.environ.get("ROS_AUTOMATIC_DISCOVERY_RANGE") == "LOCALHOST"
+        or os.environ.get("ROS_LOCALHOST_ONLY") == "1"
+    )
+    return DdsOutput(
+        args.ros_node_name,
+        distro=args.ros_distro or "jazzy",
+        domain_id=args.ros_domain_id,
+        msg_paths=args.msg_path or (),
+        localhost_only=localhost_only and not args.interface,
+        interface=args.interface,
+        peers=args.peer or (),
+    )
 
 
 def _webrtc_ice_servers(
@@ -362,11 +424,30 @@ def run(argv: Sequence[str] | None = None) -> int:
     args = parser.parse_args(argv)
     if args.queue_size <= 0:
         parser.error("--queue-size must be > 0")
+    for name, output_name in _OUTPUT_OPTIONS.items():
+        if getattr(args, name) and args.output != output_name:
+            flag = "--" + name.replace("_", "-")
+            parser.error(f"{flag} is only for --output {output_name}")
 
+    try:
+        plugins: list[Stream] = [
+            stream for path in args.plugin or () for stream in load_plugin(path)
+        ]
+    except Exception as exc:
+        parser.error(f"--plugin: {exc}")
     topics = dict(DEFAULT_TOPICS)
+    for stream in plugins:
+        if stream.name in topics:
+            parser.error(f"--plugin: stream {stream.name!r} already exists")
+        topics[stream.name] = stream.topic
+    known = ", ".join(sorted(topics))
+    renamed = args.topic or []
+    for name in [*(args.only or ()), *(stream for stream, _ in renamed)]:
+        if name not in topics:
+            parser.error(f"unsupported stream {name!r}; known streams: {known}")
     if args.only:
         topics = {stream: topics[stream] for stream in args.only}
-    for stream, topic in args.topic or ():
+    for stream, topic in renamed:
         if stream not in topics:
             parser.error(f"--topic {stream}=... but --only leaves {stream} out")
         topics[stream] = topic
@@ -409,74 +490,45 @@ def run(argv: Sequence[str] | None = None) -> int:
 
     _configure_logging(args.log_level)
 
-    if args.ros_domain_id is not None:
-        os.environ["ROS_DOMAIN_ID"] = str(args.ros_domain_id)
-        LOGGER.info("Using ROS_DOMAIN_ID=%d", args.ros_domain_id)
-
-    try:
-        rclpy, sensor_msgs_msg, std_msgs_msg = _load_runtime_dependencies()
-        message_type_map = build_message_type_map(sensor_msgs_msg, std_msgs_msg)
-        rclpy_qos = load_rclpy_qos_module()
-    except RuntimeError as exc:
-        LOGGER.error("%s", exc)
-        return 2
-
-    ros_node: Any | None = None
+    output: Any = None
     receiver: WebRtcReceiver | None = None
-    external_shutdown_exception: type[BaseException] | None = None
-
     try:
-        rclpy.init(args=None)
         try:
-            rclpy_executors = importlib.import_module("rclpy.executors")
-            candidate = getattr(rclpy_executors, "ExternalShutdownException", None)
-            if isinstance(candidate, type) and issubclass(candidate, BaseException):
-                external_shutdown_exception = candidate
-        except ImportError:
-            external_shutdown_exception = None
-        ros_node = rclpy.create_node(args.ros_node_name)
+            importlib.import_module("aiortc")
+        except ImportError as exc:
+            raise OutputUnavailable(f"aiortc is not installed ({exc})") from exc
+        output = _open_output(args)
         node = BridgeNode(
-            RosPublisherFactoryAdapter(ros_node, message_type_map, rclpy_qos),
+            output,
             topics,
             default_qos_profile=args.default_qos,
             default_queue_size=args.queue_size,
             joy_timeout_s=args.joy_timeout,
             logger=LOGGER,
+            plugins=plugins,
         )
         receiver = _create_receiver(args, node)
         receiver.start()
-        LOGGER.info("Bridge started with %d stream(s)", len(topics))
-        rclpy.spin(ros_node)
+        LOGGER.info(
+            "Bridge started with %d stream(s), output %s", len(topics), args.output
+        )
+        output.spin()
         return 0
     except KeyboardInterrupt:
         LOGGER.info("Bridge interrupted by user")
         return 0
-    except Exception as exc:
-        if external_shutdown_exception is not None and isinstance(
-            exc, external_shutdown_exception
-        ):
-            LOGGER.info("Bridge stopped by external shutdown")
-            return 0
+    except OutputUnavailable as exc:
+        LOGGER.error("%s", exc)
+        return 2
+    except Exception:
         LOGGER.exception("Bridge runtime failed")
         return 1
     finally:
+        # The receiver first: closing it releases a held joystick.
         if receiver is not None:
             receiver.close()
-        if ros_node is not None:
-            destroy_node = getattr(ros_node, "destroy_node", None)
-            if callable(destroy_node):
-                destroy_node()
-        shutdown = getattr(rclpy, "shutdown", None)
-        ok = getattr(rclpy, "ok", None)
-        if callable(shutdown):
-            should_shutdown = True
-            if callable(ok):
-                try:
-                    should_shutdown = bool(ok())
-                except Exception:
-                    should_shutdown = True
-            if should_shutdown:
-                shutdown()
+        if output is not None:
+            output.close()
 
 
 def main() -> None:

@@ -47,7 +47,7 @@ def validate_and_transform(stream: str, payload: Mapping[str, Any]) -> dict[str,
 def _transform_imu(payload: Mapping[str, Any]) -> dict[str, Any]:
     validate_payload("imu", payload)
     return {
-        "header": _header(payload),
+        "header": header(payload),
         "orientation": _vector4(payload["orientation"]),
         "angular_velocity": _vector3(payload["angular_velocity"]),
         "linear_acceleration": _vector3(payload["linear_acceleration"]),
@@ -60,7 +60,7 @@ def _transform_gps(payload: Mapping[str, Any]) -> dict[str, Any]:
     has_covariance = covariance is not None
 
     return {
-        "header": _header(payload),
+        "header": header(payload),
         "latitude": float(payload["latitude"]),
         "longitude": float(payload["longitude"]),
         "altitude": float(payload["altitude_m"]),
@@ -75,7 +75,7 @@ def _transform_battery(payload: Mapping[str, Any]) -> dict[str, Any]:
     validate_payload("battery", payload)
     status = payload["status"]
     return {
-        "header": _header(payload),
+        "header": header(payload),
         "percentage": float(payload["percentage"]),
         "voltage": float(payload["voltage_v"]),
         "current": float(payload["current_a"]),
@@ -97,7 +97,7 @@ def _transform_camera(payload: Mapping[str, Any]) -> dict[str, Any]:
     if encoding in COMPRESSED_ENCODINGS:
         # sensor_msgs/CompressedImage: the bytes are passed through as they are.
         return {
-            "header": _header(payload),
+            "header": header(payload),
             "format": encoding,
             "data": image_data,
         }
@@ -117,7 +117,7 @@ def _transform_camera(payload: Mapping[str, Any]) -> dict[str, Any]:
         step = width * 3 if width > 0 and height > 0 else 0
 
     return {
-        "header": _header(payload),
+        "header": header(payload),
         "encoding": encoding,
         "width": width,
         "height": height,
@@ -136,7 +136,7 @@ def _transform_joy(payload: Mapping[str, Any]) -> dict[str, Any]:
         buttons = [int(button) for button in raw_buttons]
 
     return {
-        "header": _header(payload),
+        "header": header(payload),
         "axes": [float(value) for value in payload["axes"]],
         "buttons": buttons,
     }
@@ -147,7 +147,7 @@ def _transform_magnetometer(payload: Mapping[str, Any]) -> dict[str, Any]:
     validate_payload("magnetometer", payload)
     field = payload["magnetic_field_ut"]
     return {
-        "header": _header(payload),
+        "header": header(payload),
         "magnetic_field": {
             "x": float(field["x"]) * 1e-6,  # microtesla -> tesla
             "y": float(field["y"]) * 1e-6,
@@ -161,7 +161,7 @@ def _transform_barometer(payload: Mapping[str, Any]) -> dict[str, Any]:
     """Convert a barometer payload to ROS FluidPressure."""
     validate_payload("barometer", payload)
     return {
-        "header": _header(payload),
+        "header": header(payload),
         "fluid_pressure": float(payload["pressure_pa"]),
         "variance": 0.0,
     }
@@ -171,7 +171,7 @@ def _transform_infrared(payload: Mapping[str, Any]) -> dict[str, Any]:
     """Convert an infrared/proximity payload to ROS Range."""
     validate_payload("infrared", payload)
     return {
-        "header": _header(payload),
+        "header": header(payload),
         "radiation_type": 1,  # INFRARED
         "field_of_view": math.pi,
         "min_range": 0.0,
@@ -193,7 +193,7 @@ def _transform_thermal(payload: Mapping[str, Any]) -> dict[str, Any]:
     }
 
 
-def _header(payload: Mapping[str, Any]) -> dict[str, Any]:
+def header(payload: Mapping[str, Any]) -> dict[str, Any]:
     timestamp_ms = payload["timestamp_ms"]
     if not isinstance(timestamp_ms, int) or isinstance(timestamp_ms, bool):
         raise SchemaValidationError(

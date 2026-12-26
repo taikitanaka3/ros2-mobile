@@ -1,0 +1,40 @@
+[build-system]
+requires = ["setuptools>=77"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "ros2mobile-bridge"
+version = "0.2.0"
+description = "Publish a phone's sensors, sent from a web client over WebRTC, as ROS 2 topics."
+readme = "README.md"
+license = "MIT"
+license-files = ["LICENSE"]
+requires-python = ">=3.10"
+dependencies = [
+    # aiortc before 1.17.1 fails DTLS handshakes with cryptography 51, and 1.16
+    # and later need Python 3.11. Python 3.10 (ROS 2 Humble) keeps the older pair.
+    "aiortc>=1.17.1,<2; python_version >= '3.11'",
+    "aiortc>=1.14,<1.16; python_version < '3.11'",
+    "cryptography<51; python_version < '3.11'",
+    "segno>=1.6,<2",
+    "rosbags>=0.11.11,<0.12",
+    # The platforms and Python versions that have wheels. Elsewhere the bridge
+    # installs without it and offers --output rclpy or json.
+    "cyclonedds>=11,<12; python_version < '3.15' and ((sys_platform == 'linux' and platform_machine == 'x86_64') or (sys_platform == 'darwin' and (platform_machine == 'x86_64' or platform_machine == 'arm64')) or (sys_platform == 'win32' and platform_machine == 'AMD64'))",
+]
+
+[project.optional-dependencies]
+test = ["pytest>=8"]
+
+[project.scripts]
+ros2mobile-bridge = "ros2mobile_bridge.cli:main"
+
+[tool.setuptools]
+packages = ["ros2mobile_bridge"]
+
+[tool.setuptools.package-data]
+ros2mobile_bridge = ["schemas/*.json"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["."]

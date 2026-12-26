@@ -2,7 +2,7 @@
 
 What a sender (a "web client" below) must implement to work with this bridge.
 
-There is no version field. This document and [`bridge/schemas`](https://github.com/taikitanaka3/ros2-mobile/tree/main/bridge/schemas)
+There is no version field. This document and [`ros2mobile_bridge/schemas`](https://github.com/taikitanaka3/ros2-mobile/tree/main/ros2mobile_bridge/schemas)
 describe the bridge of the same commit: a change that breaks senders changes them
 together. Schemas reject unknown properties, so do not add fields of your own.
 
@@ -33,7 +33,7 @@ Each DataChannel message is one UTF-8 JSON object:
 
 `stream` is one of `imu`, `gps`, `battery`, `camera`, `front_camera`, `joy`,
 `magnetometer`, `barometer`, `infrared`, `thermal`. `payload` must satisfy
-[`bridge/schemas/<stream>.schema.json`](https://github.com/taikitanaka3/ros2-mobile/tree/main/bridge/schemas);
+[`ros2mobile_bridge/schemas/<stream>.schema.json`](https://github.com/taikitanaka3/ros2-mobile/tree/main/ros2mobile_bridge/schemas);
 `front_camera` uses `camera.schema.json`. `timestamp_ms` is milliseconds since
 the Unix epoch. `qos_profile` and `queue_depth` are accepted and ignored.
 

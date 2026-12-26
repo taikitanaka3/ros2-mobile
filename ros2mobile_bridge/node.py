@@ -4,9 +4,10 @@ from __future__ import annotations
 
 import logging
 import time
-from typing import Any, Mapping, Protocol
+from typing import Any, Mapping, Protocol, Sequence
 
 from .joy_watchdog import DEFAULT_JOY_TIMEOUT_S, JoyWatchdog
+from .streams import Stream
 from .transform import validate_and_transform
 
 ROS_MESSAGE_TYPES = {
@@ -65,7 +66,13 @@ class BridgeNode:
         joy_timeout_s: float = DEFAULT_JOY_TIMEOUT_S,
         error_log_cooldown_s: float = DEFAULT_ERROR_LOG_COOLDOWN_S,
         logger: logging.Logger | None = None,
+        plugins: Sequence[Stream] = (),
     ) -> None:
+        self._plugins = {stream.name: stream for stream in plugins}
+        self._types = {
+            **ROS_MESSAGE_TYPES,
+            **{stream.name: stream.message_type for stream in plugins},
+        }
         self._publisher_factory = publisher_factory
         self._topics = dict(topics)
         self._qos_profile = default_qos_profile
@@ -95,7 +102,12 @@ class BridgeNode:
         if stream not in self._topics:
             return False  # not enabled
         try:
-            message = validate_and_transform(stream, payload)
+            plugin = self._plugins.get(stream)
+            message = (
+                validate_and_transform(stream, payload)
+                if plugin is None
+                else plugin.transform(payload)
+            )
             compressed = stream in CAMERA_STREAMS and "format" in message
             self._publisher(stream, compressed=compressed).publish(message)
             return True
@@ -111,7 +123,7 @@ class BridgeNode:
         publisher = self._publishers.get((stream, compressed))
         if publisher is None:
             ros_topic = self._topics[stream]
-            message_type = ROS_MESSAGE_TYPES[stream]
+            message_type = self._types[stream]
             if compressed:
                 # image_transport convention: <base topic>/compressed
                 ros_topic += COMPRESSED_TOPIC_SUFFIX

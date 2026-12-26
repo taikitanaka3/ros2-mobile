@@ -1,8 +1,8 @@
 import pytest
 from fakes import FakePublisherFactory
 
-from bridge import cli
-from bridge.node import DEFAULT_TOPICS, ROS_MESSAGE_TYPES, BridgeNode
+from ros2mobile_bridge import cli
+from ros2mobile_bridge.node import DEFAULT_TOPICS, ROS_MESSAGE_TYPES, BridgeNode
 
 
 @pytest.mark.parametrize(

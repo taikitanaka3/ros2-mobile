@@ -3,8 +3,8 @@ from typing import Any
 
 from fakes import FakePublisherFactory
 
-from bridge.node import BridgeNode
-from bridge.transform import validate_and_transform
+from ros2mobile_bridge.node import BridgeNode
+from ros2mobile_bridge.transform import validate_and_transform
 
 DATA = b"\xff\xd8image-bytes\xff\xd9"
 

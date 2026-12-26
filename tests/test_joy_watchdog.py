@@ -8,10 +8,10 @@ from typing import Any
 import pytest
 from fakes import FakePublisherFactory
 
-from bridge.cli import build_parser, run
-from bridge.joy_watchdog import JoyWatchdog
-from bridge.local_signaling import LocalWebRtcReceiver, generate_key
-from bridge.node import BridgeNode
+from ros2mobile_bridge.cli import build_parser, run
+from ros2mobile_bridge.joy_watchdog import JoyWatchdog
+from ros2mobile_bridge.local_signaling import LocalWebRtcReceiver, generate_key
+from ros2mobile_bridge.node import BridgeNode
 
 HELD = {
     "timestamp_ms": 1000,
@@ -190,6 +190,7 @@ def test_data_channel_release() -> None:
         channel.on("open", opened.set)
         await peer.setLocalDescription(await peer.createOffer())
         answer = await receiver._create_answer(peer.localDescription.sdp)
+        assert "a=max-message-size:262144" in answer  # room for a camera frame
         await peer.setRemoteDescription(aiortc.RTCSessionDescription(answer, "answer"))
         await asyncio.wait_for(opened.wait(), 10)
         return peer, channel

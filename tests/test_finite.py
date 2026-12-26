@@ -7,10 +7,10 @@ from typing import Any
 import pytest
 from fakes import FakePublisherFactory
 
-from bridge.node import BridgeNode
-from bridge.schema_validation import SchemaValidationError, load_schema
-from bridge.transform import validate_and_transform
-from bridge.webrtc import RelayWebRtcReceiver, SignalingClient, generate_pairing_code
+from ros2mobile_bridge.node import BridgeNode
+from ros2mobile_bridge.schema_validation import SchemaValidationError, load_schema
+from ros2mobile_bridge.transform import validate_and_transform
+from ros2mobile_bridge.webrtc import RelayWebRtcReceiver, SignalingClient, generate_pairing_code
 
 # As they can appear in a message. The last two overflow a float.
 BAD = ["NaN", "Infinity", "-Infinity", "1e999", "-1e999", "1" + "0" * 400, "-1" + "0" * 400]

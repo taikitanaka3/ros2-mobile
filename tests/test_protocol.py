@@ -4,10 +4,10 @@ import json
 import re
 from pathlib import Path
 
-from bridge import local_signaling, webrtc
-from bridge.node import ROS_MESSAGE_TYPES
+from ros2mobile_bridge import local_signaling, webrtc
+from ros2mobile_bridge.node import ROS_MESSAGE_TYPES
 
-DOC = (Path(__file__).resolve().parents[2] / "docs" / "protocol.md").read_text("utf-8")
+DOC = (Path(__file__).resolve().parents[1] / "docs" / "protocol.md").read_text("utf-8")
 
 
 def test_hmac_vector() -> None:
