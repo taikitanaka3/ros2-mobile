@@ -34,6 +34,8 @@ DEFAULT_TOPICS: Mapping[str, str] = {
 }
 DEFAULT_QOS_PROFILE = "best_effort"
 DEFAULT_QUEUE_SIZE = 10
+# A sender chooses the names of its streams, so reports about them are limited.
+MAX_SKIPPED_REPORTS = 16
 # How many seconds must pass before the same stream logs another error.
 DEFAULT_ERROR_LOG_COOLDOWN_S = 5.0
 # The channels are unordered, so a message older than one already published is
@@ -95,6 +97,7 @@ class BridgeNode:
         self._logger = logger or logging.getLogger(__name__)
         self._error_log_cooldown_s = error_log_cooldown_s
         self._last_error_log: dict[str, float] = {}
+        self._skipped: set[str] = set()
         # stream -> newest time published from this sender
         self._newest_ms: dict[str, int] = {}
         # time of the watchdog's neutral Joy: input from before it stays released
@@ -135,6 +138,7 @@ class BridgeNode:
         self._joy_watchdog.reset()
         # The next sender has its own clock.
         self._newest_ms.clear()
+        self._skipped.clear()
         self._released_ms = 0
         self._clock.reset()
 
@@ -151,7 +155,8 @@ class BridgeNode:
         rewound: bool = False,
     ) -> bool:
         if stream not in self._topics:
-            return False  # not enabled
+            self._report_skipped(stream)
+            return False
         try:
             plugin = self._plugins.get(stream)
             message = (
@@ -175,6 +180,17 @@ class BridgeNode:
                 self._last_error_log[stream] = now
                 self._logger.warning("Could not publish stream=%s: %s", stream, exc)
             return False
+
+    def _report_skipped(self, stream: str) -> None:
+        """Say it once per stream and sender, whose screen shows them as sent."""
+        if stream in self._skipped or len(self._skipped) >= MAX_SKIPPED_REPORTS:
+            return
+        self._skipped.add(stream)
+        if stream in self._types:
+            reason = "it is not among the --only streams"
+        else:
+            reason = "unknown stream"
+        self._logger.warning("Not publishing stream=%.64r: %s", stream, reason)
 
     def _publisher(self, stream: str, *, compressed: bool) -> RosPublisher:
         publisher = self._publishers.get((stream, compressed))
