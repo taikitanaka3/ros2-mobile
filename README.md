@@ -60,6 +60,8 @@ for all three.
 - The bridge sends large DDS fragments (`FragmentSize` 65000 B), without which
   Fast DDS, the ROS 2 default, loses most best-effort images. A `CYCLONEDDS_URI`
   of yours is applied on top of this, and the options above on top of it.
+- `dds` stays on the network addresses of its start. If this computer changes network,
+  the bridge says so in a warning; restart it.
 - A reliable publisher never waits for a slow reader: a message that does not fit
   in its queue is dropped.
 - The node shows up in `ros2 node list` with its topics. It has no parameters or

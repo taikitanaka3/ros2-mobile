@@ -2,9 +2,11 @@
 
 from __future__ import annotations
 
+import logging
 import os
 import re
 import threading
+import time
 from pathlib import Path
 from typing import Any, Iterable, Mapping, Sequence
 from xml.sax.saxutils import quoteattr
@@ -17,7 +19,11 @@ from cyclonedds.topic import Topic
 from cyclonedds.util import duration
 
 from .dds_types import GRAPH_INFO, Types
+from .local_signaling import lan_addresses
 from .output import OutputUnavailable, WaitingOutput, to_ros_layout
+
+LOGGER = logging.getLogger(__name__)
+ADDRESS_CHECK_S = 5.0
 
 # Fast DDS (the ROS 2 default) loses best-effort images sent in Cyclone's default
 # 1.3 kB fragments; large ones look like those of a Fast DDS publisher.
@@ -78,6 +84,11 @@ class _Publisher:
         self.writer.write(self._types.build(self._type, to_ros_layout(message)))
 
 
+def address_replaced(before: set[str], now: set[str]) -> bool:
+    """Whether the network moved, not just went away or gained an interface."""
+    return bool(now - before) and (not before or bool(before - now))
+
+
 class DdsOutput(WaitingOutput):
     def __init__(
         self,
@@ -127,6 +138,22 @@ class DdsOutput(WaitingOutput):
             ),
         )
         self._announce()
+        # Cyclone DDS stays on the addresses it finds here.
+        self._addresses = None if localhost_only else set(lan_addresses())
+        self._next_check = 0.0
+
+    def _wait(self) -> None:
+        super()._wait()
+        now = time.monotonic()
+        if self._addresses is None or now < self._next_check:
+            return
+        self._next_check = now + ADDRESS_CHECK_S
+        if address_replaced(self._addresses, set(lan_addresses())):
+            self._addresses = None  # say it once
+            LOGGER.warning(
+                "This computer's network address has changed: other computers may no "
+                "longer get the ROS 2 topics. Restart the bridge."
+            )
 
     def _gid(self, entity: Any) -> dict[str, list[int]]:
         return {"data": list(entity.guid.bytes.ljust(self.types.gid_size, b"\0"))}
