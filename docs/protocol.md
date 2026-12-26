@@ -115,8 +115,9 @@ digits. Paths are relative to the relay's base URL.
 | `GET /api/signal/<room>/answer?id=<id>` | client | Take the answer: `200` with it, or `204` if none yet |
 
 `id` is chosen by the client, 8-64 letters and digits, new for each attempt.
-Entries are removed when taken and expire after 120 s. A body is at most 65536
-bytes. A relay may answer `429` with `Retry-After`.
+Entries are removed when taken and expire after 120 s. A body is at most 16384
+bytes. Limits are 150 requests per minute for one IP address and 20 offers per
+minute for one room; over them the relay answers `429` with `Retry-After`.
 
 The bridge polls every 3 s for 5 minutes after start or disconnect, then every
 10 s, and every 30 s while connected. A client should poll for the answer about
