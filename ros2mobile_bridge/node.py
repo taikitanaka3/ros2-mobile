@@ -6,6 +6,7 @@ import logging
 import time
 from typing import Any, Mapping, Protocol, Sequence
 
+from .clock import CLOCK_REWIND_MS, SenderClock
 from .joy_watchdog import DEFAULT_JOY_TIMEOUT_S, JoyWatchdog
 from .streams import Stream
 from .transform import validate_and_transform
@@ -36,8 +37,7 @@ DEFAULT_QUEUE_SIZE = 10
 # How many seconds must pass before the same stream logs another error.
 DEFAULT_ERROR_LOG_COOLDOWN_S = 5.0
 # The channels are unordered, so a message older than one already published is
-# dropped. One older by more than this means the sender's clock was set back.
-CLOCK_REWIND_MS = 2000
+# dropped, unless by more than CLOCK_REWIND_MS.
 
 
 def _stamp_ms(payload: Mapping[str, Any]) -> int | None:
@@ -65,7 +65,9 @@ class BridgeNode:
     """Publishes ``(stream, payload)`` pairs as ROS message dicts.
 
     Call it from one thread. ``topics`` maps each enabled stream to its ROS topic.
-    QoS is set here by the host; messages cannot change it.
+    QoS is set here by the host; messages cannot change it. Ordering and the
+    joystick release use the sender's time; ``sync_clock`` changes only the
+    stamps that are published.
     """
 
     def __init__(
@@ -79,6 +81,7 @@ class BridgeNode:
         error_log_cooldown_s: float = DEFAULT_ERROR_LOG_COOLDOWN_S,
         logger: logging.Logger | None = None,
         plugins: Sequence[Stream] = (),
+        sync_clock: bool = False,
     ) -> None:
         self._plugins = {stream.name: stream for stream in plugins}
         self._types = {
@@ -96,6 +99,8 @@ class BridgeNode:
         self._newest_ms: dict[str, int] = {}
         # time of the watchdog's neutral Joy: input from before it stays released
         self._released_ms = 0
+        self._clock = SenderClock(self._logger)
+        self._sync_clock = sync_clock
         self._joy_watchdog = JoyWatchdog(self._publish_neutral, joy_timeout_s)
         # (stream, compressed image) -> publisher, so at most two per stream
         self._publishers: dict[tuple[str, bool], RosPublisher] = {}
@@ -116,7 +121,7 @@ class BridgeNode:
             released = self._released_ms if stream == "joy" else 0
             if not rewound and stamp < max(newest, released):
                 return
-        if not self._publish(stream, payload):
+        if not self._publish(stream, payload, from_sender=True, rewound=rewound):
             return
         if stamp is not None:
             self._newest_ms[stream] = stamp
@@ -131,12 +136,20 @@ class BridgeNode:
         # The next sender has its own clock.
         self._newest_ms.clear()
         self._released_ms = 0
+        self._clock.reset()
 
     def _publish_neutral(self, payload: Mapping[str, Any]) -> None:
         if self._publish("joy", payload):
             self._released_ms = _stamp_ms(payload) or 0
 
-    def _publish(self, stream: str, payload: Mapping[str, Any]) -> bool:
+    def _publish(
+        self,
+        stream: str,
+        payload: Mapping[str, Any],
+        *,
+        from_sender: bool = False,
+        rewound: bool = False,
+    ) -> bool:
         if stream not in self._topics:
             return False  # not enabled
         try:
@@ -147,6 +160,12 @@ class BridgeNode:
                 else plugin.transform(payload)
             )
             compressed = stream in CAMERA_STREAMS and "format" in message
+            stamp = _stamp_ms(payload)
+            if stamp is not None:
+                if from_sender:
+                    self._clock.observe(stamp, rewound=rewound)
+                if self._sync_clock:
+                    message = self._clock.correct(stream, message)
             self._publisher(stream, compressed=compressed).publish(message)
             return True
         except Exception as exc:

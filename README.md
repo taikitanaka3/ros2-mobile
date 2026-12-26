@@ -176,6 +176,19 @@ frames are published on `<base>/compressed` and raw encodings as `Image` on
 `<base>`. RViz needs `compressed_image_transport` to draw compressed frames
 (`sudo apt install ros-jazzy-compressed-image-transport`).
 
+## Clocks
+
+`header.stamp` is the phone's time. If it differs from the computer's by seconds,
+`tf` and `message_filters` drop the data, so set both clocks automatically. The
+bridge warns once per connection when they look more than 1 s apart.
+
+With `--sync-clock` it adds the estimated difference to the published stamps.
+The estimate is the smallest `reception time - timestamp` of the first second or
+so of a connection (it includes the shortest network delay), is kept for that
+connection, and is redone when either clock is set. It applies to `header.stamp`
+in every output, plugin streams included; other time fields of a plugin's message
+and messages without a header are left as they are.
+
 ## Joystick release
 
 A `Joy` consumer keeps acting on the last message, and the browser may not be able

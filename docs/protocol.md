@@ -55,6 +55,10 @@ The channels are unordered, so the bridge drops a message whose time (with
 `timestamp_offset_ms`) is older than one it already published on that stream and
 connection, unless it is more than 2 s older (the clock was set back).
 
+`timestamp_ms` becomes `header.stamp` as it is, so keep the clock set
+automatically. The bridge warns if it looks more than 1 s off, and with
+`--sync-clock` adds the estimated offset to the stamps.
+
 Numbers must be finite: `NaN`, `Infinity` and values too large for a double are
 rejected.
 

@@ -140,6 +140,14 @@ def build_parser() -> argparse.ArgumentParser:
         help="Rename a stream's ROS topic, repeatable (default: /ros2mobile/...).",
     )
     parser.add_argument(
+        "--sync-clock",
+        action="store_true",
+        help=(
+            "Add the offset between the phone's clock and this computer's to the "
+            "published stamps (default: the phone's time, with a warning if off)."
+        ),
+    )
+    parser.add_argument(
         "--joy-timeout",
         type=float,
         default=DEFAULT_JOY_TIMEOUT_S,
@@ -506,6 +514,7 @@ def run(argv: Sequence[str] | None = None) -> int:
             joy_timeout_s=args.joy_timeout,
             logger=LOGGER,
             plugins=plugins,
+            sync_clock=args.sync_clock,
         )
         receiver = _create_receiver(args, node)
         receiver.start()
