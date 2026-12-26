@@ -18,7 +18,7 @@ convention is:
 | Label | Streams | Settings |
 |-------|---------|----------|
 | `sensors` | all but cameras | `ordered: false`, `maxRetransmits: 0` |
-| `camera` | `camera`, `front_camera` | `ordered: false`, `maxRetransmits: 0` |
+| `camera` | `camera`, `front_camera` | `ordered: false`, `maxPacketLifeTime: 300` |
 
 The bridge serves one connection at a time. A new one replaces the current one
 once it is up. The bridge then sends this UTF-8 string on the old connection's
@@ -31,7 +31,7 @@ once it is up. The bridge then sends this UTF-8 string on the old connection's
 A client that gets it on its connection in use must not reconnect by itself, but
 wait for the user; otherwise two clients keep taking over from each other. It is
 the only message the bridge sends; ignore other `type` values. It is not sent when
-the bridge stops or the connection fails, and as the channel does not retransmit,
+the bridge stops or the connection fails, and as `sensors` does not retransmit,
 it may be lost: the client then sees an ordinary disconnect.
 
 ## Messages
