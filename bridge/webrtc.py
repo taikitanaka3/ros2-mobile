@@ -1,10 +1,10 @@
-"""WebRTC DataChannel input for the bridge (used by ROS2Mobile Web).
+"""WebRTC DataChannel input for the bridge. See docs/protocol.md.
 
 The browser creates the offer and this process answers. Sensor data then flows
 peer to peer as ``{"stream": "imu", "payload": {...}}`` JSON messages.
 
 SDP is exchanged either directly with this process (``local_signaling``, the
-default) or by polling a relay API of the web app (this module). Both SDPs carry
+default) or by polling a relay API of the web client (this module). Both SDPs carry
 an HMAC keyed by a secret that is never sent to a signaling server, and they
 contain the DTLS fingerprints, so nobody without the secret can connect or
 tamper with the connection. In relay mode the pairing code is
@@ -371,7 +371,7 @@ class WebRtcReceiver(abc.ABC):
 
 
 class RelayWebRtcReceiver(WebRtcReceiver):
-    """Takes offers by polling the relay API of the web app."""
+    """Takes offers by polling the relay API of the web client."""
 
     def __init__(
         self,

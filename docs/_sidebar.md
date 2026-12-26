@@ -1,2 +1,3 @@
 - [Quick Start](/)
+- [Protocol](protocol.md)
 - [Privacy Policy](privacy-policy.md)

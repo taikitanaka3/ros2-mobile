@@ -5,7 +5,7 @@ Use a phone's browser as a ROS 2 sensor hub.
 ```
   Phone browser                      ROS 2 Host
  ┌───────────────┐             ┌─────────────────────┐
- │ ROS2Mobile Web│───WebRTC───▶│   Bridge            │──▶ ROS 2 Topics
+ │  Web client   │───WebRTC───▶│   Bridge            │──▶ ROS 2 Topics
  │               │             │   RViz 2 Plugin     │──▶ Visualization
  └───────────────┘             └─────────────────────┘
           same network (WiFi or USB tethering)
@@ -13,8 +13,8 @@ Use a phone's browser as a ROS 2 sensor hub.
 
 ## Quick Start
 
-No app install: the phone opens your own ROS2Mobile Web deployment
-(`https://<app>`). On the host, with ROS 2 (tested with Jazzy):
+No app install: the phone opens a compatible web client (`https://<app>`; to
+write one, see the [protocol](protocol.md)). On the host, with ROS 2 (tested with Jazzy):
 
 ```bash
 git clone https://github.com/taikitanaka3/ros2-mobile.git
@@ -32,7 +32,7 @@ press **Connect** and allow local network access. Keep the link private: its key
 lets anyone on the network publish to your topics.
 
 For browsers without local network access, such as iOS Safari, add
-`--signaling-url https://<app>` to pair through the web app instead. All options
+`--signaling-url https://<app>` to pair through the client's relay instead. All options
 are listed in the [repository README](https://github.com/taikitanaka3/ros2-mobile#readme).
 
 Camera frames (JPEG/PNG) are published as `sensor_msgs/CompressedImage` on

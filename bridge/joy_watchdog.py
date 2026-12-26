@@ -22,7 +22,7 @@ DEFAULT_JOY_TIMEOUT_S = 0.5
 # The wait grows to this many message intervals, so slow senders are not cut off.
 INTERVAL_FACTOR = 3.0
 # Longest wait that the message rate can ask for, also used while it is unknown.
-# The web app's slowest rate is 1 Hz.
+# Senders are expected to send at 1 Hz or faster.
 MAX_ADAPTIVE_TIMEOUT_S = 3.0
 
 

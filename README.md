@@ -5,14 +5,16 @@ Stream a phone's sensors to ROS 2 from the browser, over WebRTC.
 **[Documentation](https://taikitanaka3.github.io/ros2-mobile/)** | **[Privacy Policy](https://taikitanaka3.github.io/ros2-mobile/#/privacy-policy)**
 
 ```
-Web app (phone) ──WebRTC──▶ receive ──▶ parse ──▶ publish ──▶ ROS 2 topics ──▶ RViz 2
+Web client (phone) ──WebRTC──▶ receive ──▶ parse ──▶ publish ──▶ ROS 2 topics ──▶ RViz 2
                            └──────────────── bridge ─────────────┘
 ```
 
+To write your own sender, see the [protocol](docs/protocol.md).
+
 ## Quick Start
 
-You need ROS 2 (tested with Jazzy) on the host, and your own deployment of
-ROS2Mobile Web (referred to below as `https://<app>`).
+You need ROS 2 (tested with Jazzy) on the host, and a compatible web client
+(served at `https://<app>` below).
 
 ```bash
 git clone https://github.com/taikitanaka3/ros2-mobile.git
@@ -48,13 +50,13 @@ so it also ends up in captured output such as `docker logs`.
 
 | Option | Meaning |
 |--------|---------|
-| `--app-url URL` | Your web app, for the printed link and QR code (QR needs `segno`) |
+| `--app-url URL` | Your web client, for the printed link and QR code (QR needs `segno`) |
 | `--key KEY` | Fixed key, 26-128 letters/digits (also `ROS2MOBILE_KEY`); generated when omitted |
 | `--signal-host HOST` | Signaling listen address (default `0.0.0.0`) |
 | `--signal-port PORT` | Signaling port (default 8787) |
 | `--allow-origin ORIGIN` | Web origin allowed to call it, `*` for any (default: that of `--app-url`, else any) |
 
-If you open the web app at another address than `--app-url` (a preview
+If you open the web client at another address than `--app-url` (a preview
 deployment, say), pass that origin with `--allow-origin`.
 
 If the phone cannot reach the host over the network for signaling, an Android
@@ -85,8 +87,8 @@ python3 -m bridge --only imu --only joy --topic joy=/joy
 | `infrared` | `sensor_msgs/Range` | `/ros2mobile/infrared` |
 | `thermal` | `std_msgs/Float32` | `/ros2mobile/thermal` |
 
-The web app sends the first six. The bridge also accepts the others, in the
-format of [`bridge/schemas`](bridge/schemas).
+A phone browser typically provides the first six. The bridge also accepts the
+others, in the format of [`bridge/schemas`](bridge/schemas).
 
 Publisher QoS is set on the host with `--default-qos` (`best_effort` or
 `reliable`, default `best_effort`) and `--queue-size` (default 10). Messages
@@ -115,7 +117,7 @@ and an emergency stop.
 ## Relay mode
 
 For browsers that do not allow a page to reach the local network (such as iOS
-Safari), signaling can go through the web app's API instead. Both the host and
+Safari), signaling can go through the web client's relay API instead. Both the host and
 the phone then need internet access for the connection setup.
 
 ```bash
@@ -123,7 +125,7 @@ python3 -m bridge --signaling-url https://<app>
 ```
 
 Open the printed `https://<app>/?room=<id>#key=<secret>` link, or paste the
-pairing code `<id>.<secret>` in the web app's Relay mode.
+pairing code `<id>.<secret>` in the client's Relay mode.
 
 | Option | Meaning |
 |--------|---------|

@@ -72,7 +72,7 @@ def _parse_topic(value: str) -> tuple[str, str]:
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="python3 -m bridge",
-        description="Publishes sensor data from ROS2Mobile Web (WebRTC) to ROS 2.",
+        description="Publishes sensor data from a web client (WebRTC) to ROS 2.",
     )
     for option in _REMOVED_OPTIONS:
         parser.add_argument(option, nargs="?", action=_Removed, help=argparse.SUPPRESS)
@@ -108,7 +108,7 @@ def build_parser() -> argparse.ArgumentParser:
     local = parser.add_argument_group("local signaling (default)")
     local.add_argument(
         "--app-url",
-        help="URL of the deployed web app, used to print a link and QR code.",
+        help="URL of the web client, used to print a link and QR code.",
     )
     local.add_argument(
         "--signal-host",
@@ -134,7 +134,7 @@ def build_parser() -> argparse.ArgumentParser:
     )
     parser.add_argument(
         "--signaling-url",
-        help="relay mode through this web app's API instead of locally.",
+        help="relay mode through this web client's API instead of locally.",
     )
     parser.add_argument(
         "--room",
@@ -317,7 +317,7 @@ def _create_local_receiver(
         _print_qr(links[0])
     else:
         print(
-            "\nEnter these in the web app, Local mode (or pass --app-url for a link):\n"
+            "\nEnter these in the web client, Local mode (or pass --app-url for a link):\n"
             f"  Bridge URL: {'  or  '.join(urls)}\n  Key: {key}\n",
             file=sys.stderr,
         )
