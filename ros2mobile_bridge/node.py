@@ -36,6 +36,9 @@ DEFAULT_QOS_PROFILE = "best_effort"
 DEFAULT_QUEUE_SIZE = 10
 # A sender chooses the names of its streams, so reports about them are limited.
 MAX_SKIPPED_REPORTS = 16
+# Nothing but late messages for this long: the clock was set back by less than
+# CLOCK_REWIND_MS.
+LATE_LIMIT_S = 0.3
 # How many seconds must pass before the same stream logs another error.
 DEFAULT_ERROR_LOG_COOLDOWN_S = 5.0
 # The channels are unordered, so a message older than one already published is
@@ -100,6 +103,8 @@ class BridgeNode:
         self._skipped: set[str] = set()
         # stream -> newest time published from this sender
         self._newest_ms: dict[str, int] = {}
+        # stream -> when the messages dropped as late since the last good one began
+        self._late_since: dict[str, float] = {}
         # time of the watchdog's neutral Joy: input from before it stays released
         self._released_ms = 0
         self._clock = SenderClock(self._logger, corrected=sync_clock)
@@ -122,8 +127,12 @@ class BridgeNode:
         if stamp is not None and newest is not None:
             rewound = newest - stamp > CLOCK_REWIND_MS
             released = self._released_ms if stream == "joy" else 0
-            if not rewound and stamp < max(newest, released):
-                return
+            if stamp < max(newest, released) and not rewound:
+                now = time.monotonic()
+                if now - self._late_since.setdefault(stream, now) <= LATE_LIMIT_S:
+                    return
+                rewound = True
+        self._late_since.pop(stream, None)
         if not self._publish(stream, payload, from_sender=True, rewound=rewound):
             return
         if stamp is not None:
@@ -138,6 +147,7 @@ class BridgeNode:
         self._joy_watchdog.reset()
         # The next sender has its own clock.
         self._newest_ms.clear()
+        self._late_since.clear()
         self._skipped.clear()
         self._released_ms = 0
         self._clock.reset()

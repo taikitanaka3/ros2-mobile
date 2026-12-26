@@ -57,7 +57,8 @@ the Unix epoch. `qos_profile` and `queue_depth` are accepted and ignored.
 
 The channels are unordered, so the bridge drops a message whose time (with
 `timestamp_offset_ms`) is older than one it already published on that stream and
-connection, unless it is more than 2 s older (the clock was set back).
+connection, unless it is more than 2 s older or only such messages arrive for
+0.3 s (the clock was set back).
 
 `timestamp_ms` becomes `header.stamp` as it is, so keep the clock set
 automatically. The bridge warns if it looks more than 1 s off, and with

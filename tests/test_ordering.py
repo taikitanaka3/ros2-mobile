@@ -108,3 +108,25 @@ def test_plugin_without_an_integer_time_is_left_alone(stamp) -> None:
     node.handle("note", {"v": 1.0, "timestamp_ms": 9000})
     node.handle("note", {"v": 2.0, **extra})
     assert [m["data"] for m in factory.publishers["/n"].messages] == [1.0, 2.0]
+
+
+def test_a_clock_set_back_a_little_holds_a_stream_up_only_briefly(monkeypatch) -> None:
+    now = [100.0]
+    monkeypatch.setattr("ros2mobile_bridge.node.time.monotonic", lambda: now[0])
+    node, published, _ = make()
+    send(node, 0, 50)
+    for i in range(20):  # 1.5 s back, at 25 Hz
+        now[0] += 0.04
+        send(node, -1450 + 40 * i)
+    assert len(published) == 2 + 12
+    assert stamps(published)[2:4] == [-1130, -1090]
+
+
+def test_late_messages_between_good_ones_stay_dropped(monkeypatch) -> None:
+    now = [100.0]
+    monkeypatch.setattr("ros2mobile_bridge.node.time.monotonic", lambda: now[0])
+    node, published, _ = make()
+    for i in range(20):
+        now[0] += 0.2
+        send(node, 200 * i, 200 * i - 100)
+    assert stamps(published) == [200 * i for i in range(20)]
