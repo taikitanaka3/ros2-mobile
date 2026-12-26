@@ -340,6 +340,14 @@ def _allowed_origin(args: argparse.Namespace) -> str:
     return url if url == "*" else _origin(url)
 
 
+def _tell(text: str) -> None:
+    """Print to standard error; a full disk or a closed pipe there stops nothing."""
+    try:
+        print(text, file=sys.stderr, flush=True)
+    except OSError:
+        pass
+
+
 def _print_qr(text: str) -> None:
     try:
         segno = importlib.import_module("segno")
@@ -421,17 +429,13 @@ def _create_local_receiver(
     if args.app_url:
         base = args.app_url.rstrip("/")
         links = [f"{base}/?signal={url}#key={key}" for url in urls]
-        print("\nOpen on the phone (same network):", file=sys.stderr)
-        for link in links:
-            print(f"  {link}", file=sys.stderr)
+        _tell("\n".join(["\nOpen on the phone (same network):", *(f"  {i}" for i in links)]))
         _print_qr(links[0])
     else:
-        print(
+        _tell(
             "\nEnter these in the web client, Local mode (or pass --app-url for a link):\n"
-            f"  Bridge URL: {'  or  '.join(urls)}\n  Key: {key}\n",
-            file=sys.stderr,
+            f"  Bridge URL: {'  or  '.join(urls)}\n  Key: {key}\n"
         )
-    sys.stderr.flush()
     return receiver
 
 
@@ -444,11 +448,9 @@ def _create_receiver(args: argparse.Namespace, node: BridgeNode) -> WebRtcReceiv
     ice_servers = _webrtc_ice_servers(args, DEFAULT_ICE_SERVERS)
     # Printed, never logged: the secret lets its holder publish to the topics.
     # The URL fragment is not sent to the web server.
-    print(
+    _tell(
         f"\nOpen on the phone: {base_url}/?room={room}#key={secret}\n"
-        f"Or paste this pairing code: {room}.{secret}\n",
-        file=sys.stderr,
-        flush=True,
+        f"Or paste this pairing code: {room}.{secret}\n"
     )
     return RelayWebRtcReceiver(
         node.handle,
@@ -468,6 +470,8 @@ def _configure_logging(level: str) -> None:
 
 
 def run(argv: Sequence[str] | None = None) -> int:
+    if sys.stderr is None:  # closed; its number must not go to the next socket
+        sys.stderr = open(os.devnull, "w")
     parser = build_parser()
     args = parser.parse_args(argv)
     if args.queue_size <= 0:
