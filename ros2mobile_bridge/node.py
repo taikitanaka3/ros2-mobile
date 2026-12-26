@@ -99,7 +99,7 @@ class BridgeNode:
         self._newest_ms: dict[str, int] = {}
         # time of the watchdog's neutral Joy: input from before it stays released
         self._released_ms = 0
-        self._clock = SenderClock(self._logger)
+        self._clock = SenderClock(self._logger, corrected=sync_clock)
         self._sync_clock = sync_clock
         self._joy_watchdog = JoyWatchdog(self._publish_neutral, joy_timeout_s)
         # (stream, compressed image) -> publisher, so at most two per stream

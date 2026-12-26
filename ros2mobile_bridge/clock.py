@@ -26,8 +26,9 @@ HOST_STEP_S = 1.0
 class SenderClock:
     """Watches the offset of one connection at a time; ``correct`` applies it."""
 
-    def __init__(self, logger: logging.Logger) -> None:
+    def __init__(self, logger: logging.Logger, *, corrected: bool = False) -> None:
         self._logger = logger
+        self._correcting = corrected
         self._corrected: dict[str, int] = {}  # stream -> last corrected stamp
         self.reset()
 
@@ -62,11 +63,15 @@ class SenderClock:
         if self._warned or offset is None or abs(offset) <= WARN_OFFSET_MS:
             return
         self._warned = True
-        self._logger.warning(
-            "Phone clock is %.1f s %s this computer's; ROS 2 tools such as tf may "
-            "drop its data. Set both clocks automatically, or use --sync-clock.",
+        self._logger.log(
+            logging.INFO if self._correcting else logging.WARNING,
+            "Phone clock is %.1f s %s this computer's; %s",
             abs(offset) / 1000,
             "behind" if offset > 0 else "ahead of",
+            "published stamps are corrected (--sync-clock)."
+            if self._correcting
+            else "ROS 2 tools such as tf may drop its data. Set both clocks "
+            "automatically, or use --sync-clock.",
         )
 
     def correct(self, stream: str, message: dict[str, Any]) -> dict[str, Any]:

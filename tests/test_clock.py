@@ -87,11 +87,14 @@ def test_late_and_old_data_do_not_count(host, caplog) -> None:
 
 
 def test_a_new_connection_is_estimated_anew(host, caplog) -> None:
+    caplog.set_level(logging.INFO)
     node, factory = make(sync_clock=True)
     send(node, host, "imu", 5000, count=20)
     node.release()
     send(node, host, "imu", -7000, count=20)
-    assert [w.split()[3] for w in warnings(caplog)] == ["5.0", "7.0"]
+    told = [r.getMessage() for r in caplog.records if "Phone clock" in r.getMessage()]
+    assert [text.split()[3] for text in told] == ["5.0", "7.0"]
+    assert {r.levelname for r in caplog.records} == {"INFO"}  # corrected, so nothing for the user to do
     assert errors(factory)[-1] == T + host.now - 20 + 20
 
 
