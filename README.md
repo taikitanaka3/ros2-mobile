@@ -21,6 +21,15 @@ compatible web client (served at `https://<app>` below).
 uvx --from git+https://github.com/taikitanaka3/ros2-mobile ros2mobile-bridge --app-url https://<app>
 ```
 
+`uvx` looks for a newer version at every start, so it needs internet access. To
+start the bridge without it, install it once beforehand:
+
+```bash
+uv tool install git+https://github.com/taikitanaka3/ros2-mobile
+ros2mobile-bridge --app-url https://<app>
+uv tool upgrade ros2mobile-bridge   # later, to update
+```
+
 On the ROS 2 side (Jazzy by default, `--ros-distro humble` for Humble) the topics
 appear as they would from any other node. Nothing needs to be installed there.
 
