@@ -346,7 +346,14 @@ def _print_qr(text: str) -> None:
     except ImportError:
         return
     try:
-        segno.make(text, error="l").terminal(out=sys.stderr, compact=True)
+        # Half blocks take a quarter of the space. sys.stderr would write \u2588 for
+        # those its encoding lacks; colored spaces work in all of them.
+        try:
+            "\u2580\u2584\u2588".encode(sys.stderr.encoding or "ascii")
+            compact = True
+        except (LookupError, UnicodeError):
+            compact = False
+        segno.make(text, error="l").terminal(out=sys.stderr, compact=compact)
     except (OSError, UnicodeError):
         LOGGER.warning("Could not draw the QR code; open the link instead.")
 

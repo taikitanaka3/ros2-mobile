@@ -59,7 +59,8 @@ class JsonOutput(WaitingOutput):
         return {"bytes": len(value)}
 
     def write(self, record: Mapping[str, Any]) -> None:
-        options = {"default": self._bytes, "ensure_ascii": False, "allow_nan": False}
+        # Escaped to ASCII: the encoding of a pipe or terminal may lack the characters.
+        options = {"default": self._bytes, "allow_nan": False}
         try:
             line = json.dumps(record, **options)
         except ValueError:  # it holds a NaN; only then is it worth a second pass
