@@ -1,10 +1,12 @@
 from __future__ import annotations
 
 import argparse
+import errno
 import importlib
 import logging
 import math
 import os
+import socket
 import sys
 import urllib.parse
 from typing import Any, Sequence
@@ -349,20 +351,51 @@ def _print_qr(text: str) -> None:
         LOGGER.warning("Could not draw the QR code; open the link instead.")
 
 
+class SignalingUnavailable(Exception):
+    """The signaling address cannot be used; the message says what to do."""
+
+
+def _listen_problem(exc: Exception, host: str, port: int) -> str | None:
+    """What to tell the user about a failed bind, or None if it is unexpected."""
+    if isinstance(exc, (socket.gaierror, UnicodeError)):
+        return f"--signal-host {host!r} cannot be resolved."
+    # Windows reports its own numbers.
+    code = getattr(exc, "winerror", None) or getattr(exc, "errno", None)
+    if code in (errno.EADDRINUSE, 10048):
+        return (
+            f"Port {port} is already in use. Check that no other ros2mobile-bridge "
+            "is running, or choose another with --signal-port."
+        )
+    if code in (errno.EADDRNOTAVAIL, 10049):
+        return f"--signal-host {host} is not an address of this computer."
+    if code in (errno.EACCES, 10013):
+        return (
+            f"No permission to listen on port {port}; choose one from 1024 up "
+            "with --signal-port."
+        )
+    return None
+
+
 def _create_local_receiver(
     args: argparse.Namespace, node: BridgeNode
 ) -> LocalWebRtcReceiver:
     key = args.key or generate_key()
-    receiver = LocalWebRtcReceiver(
-        node.handle,
-        key,
-        on_disconnect=node.release,
-        host=args.signal_host,
-        port=args.signal_port,
-        allow_origin=_allowed_origin(args),
-        ice_servers=_webrtc_ice_servers(args, ()),
-        logger=LOGGER,
-    )
+    try:
+        receiver = LocalWebRtcReceiver(
+            node.handle,
+            key,
+            on_disconnect=node.release,
+            host=args.signal_host,
+            port=args.signal_port,
+            allow_origin=_allowed_origin(args),
+            ice_servers=_webrtc_ice_servers(args, ()),
+            logger=LOGGER,
+        )
+    except (OSError, UnicodeError) as exc:
+        problem = _listen_problem(exc, args.signal_host, args.signal_port)
+        if problem is None:
+            raise
+        raise SignalingUnavailable(problem) from exc
     if args.signal_host in ("0.0.0.0", "::"):
         addresses = lan_addresses() or ["127.0.0.1"]
         LOGGER.warning(
@@ -529,6 +562,9 @@ def run(argv: Sequence[str] | None = None) -> int:
     except OutputUnavailable as exc:
         LOGGER.error("%s", exc)
         return 2
+    except SignalingUnavailable as exc:
+        LOGGER.error("%s", exc)
+        return 1
     except Exception:
         LOGGER.exception("Bridge runtime failed")
         return 1
