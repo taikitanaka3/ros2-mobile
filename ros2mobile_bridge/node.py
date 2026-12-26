@@ -35,6 +35,18 @@ DEFAULT_QOS_PROFILE = "best_effort"
 DEFAULT_QUEUE_SIZE = 10
 # How many seconds must pass before the same stream logs another error.
 DEFAULT_ERROR_LOG_COOLDOWN_S = 5.0
+# The channels are unordered, so a message older than one already published is
+# dropped. One older by more than this means the sender's clock was set back.
+CLOCK_REWIND_MS = 2000
+
+
+def _stamp_ms(payload: Mapping[str, Any]) -> int | None:
+    """The sender's time of a payload, or None if it does not carry one."""
+    stamp = payload.get("timestamp_ms")
+    offset = payload.get("timestamp_offset_ms", 0)
+    if type(stamp) is int and type(offset) is int:
+        return stamp + offset
+    return None
 
 
 class RosPublisher(Protocol):
@@ -80,9 +92,11 @@ class BridgeNode:
         self._logger = logger or logging.getLogger(__name__)
         self._error_log_cooldown_s = error_log_cooldown_s
         self._last_error_log: dict[str, float] = {}
-        self._joy_watchdog = JoyWatchdog(
-            lambda payload: self._publish("joy", payload), joy_timeout_s
-        )
+        # stream -> newest time published from this sender
+        self._newest_ms: dict[str, int] = {}
+        # time of the watchdog's neutral Joy: input from before it stays released
+        self._released_ms = 0
+        self._joy_watchdog = JoyWatchdog(self._publish_neutral, joy_timeout_s)
         # (stream, compressed image) -> publisher, so at most two per stream
         self._publishers: dict[tuple[str, bool], RosPublisher] = {}
         for stream in self._topics:
@@ -90,13 +104,37 @@ class BridgeNode:
                 self._publisher(stream, compressed=False)
 
     def handle(self, stream: str, payload: Mapping[str, Any]) -> None:
-        """Publish one received payload. Never raises for a bad one."""
-        if self._publish(stream, payload) and stream == "joy":
+        """Publish one received payload. Never raises for a bad one.
+
+        A payload that arrives after a newer one of its stream is dropped.
+        """
+        stamp = _stamp_ms(payload)
+        newest = self._newest_ms.get(stream)
+        rewound = False
+        if stamp is not None and newest is not None:
+            rewound = newest - stamp > CLOCK_REWIND_MS
+            released = self._released_ms if stream == "joy" else 0
+            if not rewound and stamp < max(newest, released):
+                return
+        if not self._publish(stream, payload):
+            return
+        if stamp is not None:
+            self._newest_ms[stream] = stamp
+        if stream == "joy":
+            if rewound:
+                self._released_ms = 0
             self._joy_watchdog.feed(payload)
 
     def release(self) -> None:
         """The sender is gone: do not leave its joystick input in effect."""
         self._joy_watchdog.reset()
+        # The next sender has its own clock.
+        self._newest_ms.clear()
+        self._released_ms = 0
+
+    def _publish_neutral(self, payload: Mapping[str, Any]) -> None:
+        if self._publish("joy", payload):
+            self._released_ms = _stamp_ms(payload) or 0
 
     def _publish(self, stream: str, payload: Mapping[str, Any]) -> bool:
         if stream not in self._topics:

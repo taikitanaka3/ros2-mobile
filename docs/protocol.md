@@ -37,6 +37,10 @@ Each DataChannel message is one UTF-8 JSON object:
 `front_camera` uses `camera.schema.json`. `timestamp_ms` is milliseconds since
 the Unix epoch. `qos_profile` and `queue_depth` are accepted and ignored.
 
+The channels are unordered, so the bridge drops a message whose time (with
+`timestamp_offset_ms`) is older than one it already published on that stream and
+connection, unless it is more than 2 s older (the clock was set back).
+
 Numbers must be finite: `NaN`, `Infinity` and values too large for a double are
 rejected.
 

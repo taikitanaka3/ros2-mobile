@@ -35,13 +35,18 @@ def _bridge(**options: Any) -> tuple[LocalWebRtcReceiver, list[Any]]:
     return receiver, factory.publishers["/joy"].messages
 
 
+def _sender_ms() -> int:
+    """A sender's clock, far from the host's, that keeps running."""
+    return 1000 + int(time.monotonic() * 1000)
+
+
 async def _send(
     receiver: LocalWebRtcReceiver, payload: Any, count: int = 4, hz: float = 20
 ) -> None:
     for index in range(count):
         if index:
             await asyncio.sleep(1 / hz)
-        stamped = {**payload, "timestamp_ms": 1000 + int(index * 1000 / hz)}
+        stamped = {**payload, "timestamp_ms": _sender_ms()}
         receiver.dispatch(json.dumps({"stream": "joy", "payload": stamped}))
 
 
@@ -207,7 +212,8 @@ def test_data_channel_release() -> None:
     async def hold(channel: Any) -> None:
         start = len(messages)
         for index in range(4):
-            channel.send(json.dumps({"stream": "joy", "payload": HELD}))
+            payload = {**HELD, "timestamp_ms": _sender_ms()}
+            channel.send(json.dumps({"stream": "joy", "payload": payload}))
             await until(messages, start + index + 1)
 
     async def run() -> None:
