@@ -45,7 +45,10 @@ Each DataChannel message is one UTF-8 JSON object:
 `stream` is one of `imu`, `gps`, `battery`, `camera`, `front_camera`, `joy`,
 `magnetometer`, `barometer`, `infrared`, `thermal`. `payload` must satisfy
 [`ros2mobile_bridge/schemas/<stream>.schema.json`](https://github.com/taikitanaka3/ros2-mobile/tree/main/ros2mobile_bridge/schemas);
-`front_camera` uses `camera.schema.json`. `timestamp_ms` is milliseconds since
+`front_camera` uses `camera.schema.json`. A device that cannot measure
+`orientation` or `angular_velocity` in `imu` leaves the field out (or sends
+`null`) instead of a made-up value; the bridge marks it in `sensor_msgs/Imu` with
+-1 as the first element of its covariance. `timestamp_ms` is milliseconds since
 the Unix epoch. `qos_profile` and `queue_depth` are accepted and ignored.
 
 The channels are unordered, so the bridge drops a message whose time (with

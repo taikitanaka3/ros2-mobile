@@ -7,8 +7,6 @@
   "required": [
     "timestamp_ms",
     "frame_id",
-    "orientation",
-    "angular_velocity",
     "linear_acceleration"
   ],
   "properties": {
@@ -35,7 +33,7 @@
       "description": "Accepted and ignored: QoS is set on the host."
     },
     "orientation": {
-      "type": "object",
+      "type": ["object", "null"],
       "additionalProperties": false,
       "required": [
         "x",
@@ -59,7 +57,7 @@
       }
     },
     "angular_velocity": {
-      "type": "object",
+      "type": ["object", "null"],
       "additionalProperties": false,
       "required": [
         "x",

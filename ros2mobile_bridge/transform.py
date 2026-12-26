@@ -46,12 +46,28 @@ def validate_and_transform(stream: str, payload: Mapping[str, Any]) -> dict[str,
 
 def _transform_imu(payload: Mapping[str, Any]) -> dict[str, Any]:
     validate_payload("imu", payload)
-    return {
+    orientation = payload.get("orientation")
+    angular_velocity = payload.get("angular_velocity")
+    message = {
         "header": header(payload),
-        "orientation": _vector4(payload["orientation"]),
-        "angular_velocity": _vector3(payload["angular_velocity"]),
+        "orientation": (
+            {"x": 0.0, "y": 0.0, "z": 0.0, "w": 1.0}
+            if orientation is None
+            else _vector4(orientation)
+        ),
+        "angular_velocity": (
+            {"x": 0.0, "y": 0.0, "z": 0.0}
+            if angular_velocity is None
+            else _vector3(angular_velocity)
+        ),
         "linear_acceleration": _vector3(payload["linear_acceleration"]),
     }
+    # sensor_msgs/Imu: -1 first in a covariance means the value was not measured.
+    if orientation is None:
+        message["orientation_covariance"] = [-1.0] + [0.0] * 8
+    if angular_velocity is None:
+        message["angular_velocity_covariance"] = [-1.0] + [0.0] * 8
+    return message
 
 
 def _transform_gps(payload: Mapping[str, Any]) -> dict[str, Any]:
