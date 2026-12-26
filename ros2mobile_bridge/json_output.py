@@ -2,7 +2,8 @@
 
 ``{"topic": ..., "type": ..., "message": {...}}``, with the field names of the ROS
 message. Byte arrays are shortened to ``{"bytes": <length>}`` unless ``full_data``,
-which writes ``{"base64": ...}``. Everything else the bridge prints, and anything
+which writes ``{"base64": ...}``. NaN (not measured) and infinities, which JSON
+does not have, are written as ``null``. Everything else the bridge prints, and anything
 printed by a plugin, goes to standard error.
 """
 
@@ -10,6 +11,7 @@ from __future__ import annotations
 
 import base64
 import json
+import math
 import sys
 from typing import Any, Mapping, TextIO
 
@@ -23,6 +25,17 @@ class _Publisher:
 
     def publish(self, message: Mapping[str, Any]) -> None:
         self._output.write({**self._head, "message": to_ros_layout(message)})
+
+
+def _finite(value: Any) -> Any:
+    """``value`` with every non-finite float replaced by None."""
+    if isinstance(value, float):
+        return value if math.isfinite(value) else None
+    if isinstance(value, Mapping):
+        return {key: _finite(item) for key, item in value.items()}
+    if isinstance(value, (list, tuple)):
+        return [_finite(item) for item in value]
+    return value
 
 
 class JsonOutput(WaitingOutput):
@@ -46,7 +59,11 @@ class JsonOutput(WaitingOutput):
         return {"bytes": len(value)}
 
     def write(self, record: Mapping[str, Any]) -> None:
-        line = json.dumps(record, default=self._bytes, ensure_ascii=False)
+        options = {"default": self._bytes, "ensure_ascii": False, "allow_nan": False}
+        try:
+            line = json.dumps(record, **options)
+        except ValueError:  # it holds a NaN; only then is it worth a second pass
+            line = json.dumps(_finite(record), **options)
         try:
             self._stream.write(line + "\n")
             self._stream.flush()

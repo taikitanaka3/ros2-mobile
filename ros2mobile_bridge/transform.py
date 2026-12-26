@@ -79,7 +79,7 @@ def _transform_gps(payload: Mapping[str, Any]) -> dict[str, Any]:
         "header": header(payload),
         "latitude": float(payload["latitude"]),
         "longitude": float(payload["longitude"]),
-        "altitude": float(payload["altitude_m"]),
+        "altitude": _measured(payload.get("altitude_m")),
         "position_covariance": (
             [float(v) for v in covariance] if has_covariance else [0.0] * 9
         ),
@@ -90,12 +90,23 @@ def _transform_gps(payload: Mapping[str, Any]) -> dict[str, Any]:
 def _transform_battery(payload: Mapping[str, Any]) -> dict[str, Any]:
     validate_payload("battery", payload)
     status = payload["status"]
+    voltage = payload.get("voltage_v")
+    current = payload.get("current_a")
+    # A browser has neither; clients send 0 V for that, and then 0 A with it.
+    if voltage == 0:
+        voltage = current = None
     return {
         "header": header(payload),
         "percentage": float(payload["percentage"]),
-        "voltage": float(payload["voltage_v"]),
-        "current": float(payload["current_a"]),
+        "voltage": _measured(voltage),
+        "current": _measured(current),
+        # sensor_msgs/BatteryState: NaN means not measured.
+        "temperature": math.nan,
+        "charge": math.nan,
+        "capacity": math.nan,
+        "design_capacity": math.nan,
         "power_supply_status": BATTERY_STATUS_TO_ROS[status],
+        "present": True,
     }
 
 
@@ -250,6 +261,11 @@ def header(payload: Mapping[str, Any]) -> dict[str, Any]:
         "stamp_ms": adjusted_timestamp_ms,
         "frame_id": frame_id,
     }
+
+
+def _measured(value: float | None) -> float:
+    """A value the sender may not have; ROS 2 writes that as NaN."""
+    return math.nan if value is None else float(value)
 
 
 def _vector3(source: Mapping[str, Any]) -> dict[str, float]:

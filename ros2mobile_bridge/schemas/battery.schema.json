@@ -8,8 +8,6 @@
     "timestamp_ms",
     "frame_id",
     "percentage",
-    "voltage_v",
-    "current_a",
     "status"
   ],
   "properties": {
@@ -41,11 +39,11 @@
       "maximum": 1
     },
     "voltage_v": {
-      "type": "number",
+      "type": ["number", "null"],
       "minimum": 0
     },
     "current_a": {
-      "type": "number"
+      "type": ["number", "null"]
     },
     "status": {
       "type": "string",

@@ -104,8 +104,9 @@ uvx --from git+https://github.com/taikitanaka3/ros2-mobile ros2mobile-bridge --o
 
 Each line is `{"topic": ..., "type": ..., "message": {...}}` with the field names
 of the ROS message. Byte arrays (images) are written as `{"bytes": <length>}`;
-`--json-full-data` writes `{"base64": ...}` instead. The link, the QR code and the
-log go to standard error.
+`--json-full-data` writes `{"base64": ...}` instead. A value the phone cannot
+measure (NaN in ROS) is written as `null`, because JSON has no NaN. The link, the
+QR code and the log go to standard error.
 
 ## Your own messages
 
