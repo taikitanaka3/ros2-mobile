@@ -1,7 +1,7 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://example.local/contracts/barometer.schema.json",
-  "title": "AndroidBarometerPayload",
+  "title": "BarometerPayload",
   "type": "object",
   "additionalProperties": false,
   "required": [

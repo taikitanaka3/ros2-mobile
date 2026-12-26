@@ -1,64 +1,46 @@
 from __future__ import annotations
 
 import argparse
-import array
 import importlib
 import logging
 import math
 import os
 import sys
-from typing import Any, Mapping, Sequence
+from typing import Any, Sequence
 
 from .joy_watchdog import DEFAULT_JOY_TIMEOUT_S
-from .node import BridgeNode, ROS_MESSAGE_TYPES, StreamBinding
+from .node import BridgeNode, DEFAULT_TOPICS
 from .local_signaling import (
     DEFAULT_SIGNAL_HOST,
     DEFAULT_SIGNAL_PORT,
-    LocalWebRtcSubscriber,
+    LocalWebRtcReceiver,
     generate_key,
     lan_addresses,
+)
+from .ros import (
+    RosPublisherFactoryAdapter,
+    build_message_type_map,
+    load_rclpy_qos_module,
 )
 from .webrtc import (
     DEFAULT_ICE_SERVERS,
     DEFAULT_POLL_INTERVAL_S,
     SECRET_PATTERN,
-    RelayWebRtcSubscriber,
+    RelayWebRtcReceiver,
     SignalingClient,
-    WebRtcSubscriber,
+    WebRtcReceiver,
     generate_pairing_code,
     parse_pairing_code,
 )
 
 LOGGER = logging.getLogger(__name__)
 
-DEFAULT_ZENOH_PREFIX = "ros2mobile"
-DEFAULT_ROS_PREFIX = "/ros2mobile"
-
-# Streams whose ROS topic differs from the simple /<prefix>/<stream> pattern.
-_ROS_TOPIC_OVERRIDES: dict[str, str] = {
-    "camera": f"{DEFAULT_ROS_PREFIX}/camera/image_raw",
-    "front_camera": f"{DEFAULT_ROS_PREFIX}/front_camera/image_raw",
-}
-
-ALL_STREAMS = sorted(ROS_MESSAGE_TYPES)
-
-
-def _default_binding(stream: str) -> StreamBinding:
-    """Build the default StreamBinding for a given stream name."""
-    zenoh_topic = f"{DEFAULT_ZENOH_PREFIX}/{stream}"
-    ros_topic = _ROS_TOPIC_OVERRIDES.get(stream, f"{DEFAULT_ROS_PREFIX}/{stream}")
-    return StreamBinding(stream=stream, zenoh_topic=zenoh_topic, ros_topic=ros_topic)
-SENSOR_MESSAGE_CLASS_NAMES = {
-    "sensor_msgs/msg/Imu": "Imu",
-    "sensor_msgs/msg/NavSatFix": "NavSatFix",
-    "sensor_msgs/msg/BatteryState": "BatteryState",
-    "sensor_msgs/msg/Image": "Image",
-    "sensor_msgs/msg/CompressedImage": "CompressedImage",
-    "sensor_msgs/msg/Joy": "Joy",
-    "sensor_msgs/msg/MagneticField": "MagneticField",
-    "sensor_msgs/msg/FluidPressure": "FluidPressure",
-    "sensor_msgs/msg/Range": "Range",
-    "std_msgs/msg/Float32": "Float32",
+ALL_STREAMS = sorted(DEFAULT_TOPICS)
+_REMOVED_OPTIONS = {
+    "--transport": "the bridge is WebRTC only; drop it",
+    "--zenoh-endpoint": "the bridge is WebRTC only; drop it",
+    "--binding": "use --only STREAM and --topic STREAM=ROS_TOPIC",
+    "--all": "all streams are the default; drop it",
 }
 
 
@@ -66,65 +48,63 @@ class RuntimeDependencyError(RuntimeError):
     """Raised when required runtime dependencies are not installed."""
 
 
-def parse_binding(value: str) -> StreamBinding:
-    parts = [part.strip() for part in value.split(":", 2)]
+class _Removed(argparse.Action):
+    def __call__(self, parser: Any, namespace: Any, values: Any, option: Any = None) -> None:
+        parser.error(f"{option} was removed: {_REMOVED_OPTIONS[option]}")
 
-    # Shorthand: just the stream name → expand to default zenoh/ros topics.
-    if len(parts) == 1 and parts[0]:
-        stream = parts[0]
-        if stream not in ROS_MESSAGE_TYPES:
-            known = ", ".join(ALL_STREAMS)
-            raise argparse.ArgumentTypeError(
-                f"Unsupported stream {stream!r}. Known streams: {known}"
-            )
-        return _default_binding(stream)
 
-    if len(parts) != 3 or any(not part for part in parts):
+def _parse_stream(value: str) -> str:
+    if value not in DEFAULT_TOPICS:
         raise argparse.ArgumentTypeError(
-            "Binding format must be STREAM or STREAM:ZENOH_KEY:ROS_TOPIC "
-            "(example: imu  or  imu:ros2mobile/imu:/ros2mobile/imu)"
+            f"Unsupported stream {value!r}. Known streams: {', '.join(ALL_STREAMS)}"
         )
+    return value
 
-    stream, zenoh_topic, ros_topic = parts
-    if stream not in ROS_MESSAGE_TYPES:
-        known = ", ".join(ALL_STREAMS)
-        raise argparse.ArgumentTypeError(
-            f"Unsupported stream {stream!r}. Known streams: {known}"
-        )
-    return StreamBinding(stream=stream, zenoh_topic=zenoh_topic, ros_topic=ros_topic)
+
+def _parse_topic(value: str) -> tuple[str, str]:
+    stream, _, topic = value.partition("=")
+    if not topic.strip():
+        raise argparse.ArgumentTypeError("expected STREAM=ROS_TOPIC, e.g. joy=/joy")
+    return _parse_stream(stream.strip()), topic.strip()
 
 
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
-        prog="bridge-cli",
-        description="Sensor bridge: Zenoh or WebRTC JSON -> ROS 2 messages.",
+        prog="python3 -m bridge",
+        description="Publishes sensor data from ROS2Mobile Web (WebRTC) to ROS 2.",
     )
+    for option in _REMOVED_OPTIONS:
+        parser.add_argument(option, nargs="?", action=_Removed, help=argparse.SUPPRESS)
     parser.add_argument(
-        "--binding",
+        "--only",
         action="append",
-        type=parse_binding,
-        metavar="STREAM[:ZENOH_KEY:ROS_TOPIC]",
+        type=_parse_stream,
+        metavar="STREAM",
         help=(
-            "Route mapping for one stream. Repeat for multiple streams. "
-            "Pass just the stream name (e.g. --binding imu) to use default "
-            "Zenoh/ROS topics, or the full STREAM:ZENOH:ROS form for custom routes. "
-            "Valid streams: " + ", ".join(ALL_STREAMS) + "."
+            "Publish only this stream, repeatable (default: all of "
+            + ", ".join(ALL_STREAMS)
+            + ")."
         ),
     )
     parser.add_argument(
-        "--all",
-        action="store_true",
-        default=False,
-        dest="all_streams",
-        help="Bind all supported streams with default Zenoh/ROS topics.",
+        "--topic",
+        action="append",
+        type=_parse_topic,
+        metavar="STREAM=ROS_TOPIC",
+        help="Rename a stream's ROS topic, repeatable (default: /ros2mobile/...).",
     )
     parser.add_argument(
-        "--transport",
-        default="zenoh",
-        choices=("zenoh", "webrtc"),
-        help="zenoh (Android app, default) or webrtc (ROS2Mobile Web).",
+        "--joy-timeout",
+        type=float,
+        default=DEFAULT_JOY_TIMEOUT_S,
+        metavar="SEC",
+        help=(
+            "Publish a neutral Joy after this many seconds without one while a "
+            f"stick or button is held (default: {DEFAULT_JOY_TIMEOUT_S}; longer "
+            "for slow joystick rates; 0 disables)."
+        ),
     )
-    local = parser.add_argument_group("webrtc: local signaling (default)")
+    local = parser.add_argument_group("local signaling (default)")
     local.add_argument(
         "--app-url",
         help="URL of the deployed web app, used to print a link and QR code.",
@@ -151,12 +131,12 @@ def build_parser() -> argparse.ArgumentParser:
     )
     parser.add_argument(
         "--signaling-url",
-        help="webrtc: relay mode through this web app's API instead of locally.",
+        help="relay mode through this web app's API instead of locally.",
     )
     parser.add_argument(
         "--room",
         help=(
-            "webrtc relay: fixed pairing code <room>.<secret> (also "
+            "relay: fixed pairing code <room>.<secret> (also "
             "ROS2MOBILE_ROOM). Generated when omitted. Keep it private."
         ),
     )
@@ -166,49 +146,33 @@ def build_parser() -> argparse.ArgumentParser:
         action="append",
         metavar="URL",
         help=(
-            "webrtc: STUN server URL, repeatable (default: none locally, "
+            "STUN server URL, repeatable (default: none locally, "
             f"{DEFAULT_ICE_SERVERS[0]} in relay mode)."
         ),
     )
     ice.add_argument(
         "--no-stun",
         action="store_true",
-        help="webrtc: use local network candidates only.",
+        help="use local network candidates only.",
     )
-    parser.add_argument("--turn-url", help="webrtc: TURN server, e.g. turn:host:3478.")
-    parser.add_argument("--turn-username", help="webrtc: TURN user name.")
+    parser.add_argument("--turn-url", help="TURN server, e.g. turn:host:3478.")
+    parser.add_argument("--turn-username", help="TURN user name.")
     parser.add_argument(
         "--turn-credential",
-        help="webrtc: TURN password (prefer ROS2MOBILE_TURN_CREDENTIAL).",
+        help="TURN password (prefer ROS2MOBILE_TURN_CREDENTIAL).",
     )
     parser.add_argument(
         "--poll-interval",
         type=float,
         default=DEFAULT_POLL_INTERVAL_S,
         help=(
-            "webrtc: fast signaling poll period in seconds, used for 5 minutes "
+            "fast signaling poll period in seconds, used for 5 minutes "
             "after start or disconnect (then 10 s; 30 s while connected)."
         ),
     )
     parser.add_argument(
-        "--joy-timeout",
-        type=float,
-        default=DEFAULT_JOY_TIMEOUT_S,
-        metavar="SEC",
-        help=(
-            "webrtc: publish a neutral Joy after this many seconds without one "
-            "while a stick or button is held (default: "
-            f"{DEFAULT_JOY_TIMEOUT_S}; longer for slow joystick rates; 0 disables)."
-        ),
-    )
-    parser.add_argument(
-        "--zenoh-endpoint",
-        default="tcp/127.0.0.1:7447",
-        help="Zenoh endpoint used to open a session.",
-    )
-    parser.add_argument(
         "--ros-node-name",
-        default="android_bridge_node",
+        default="ros2mobile_bridge",
         help="ROS2 node name used by the bridge.",
     )
     parser.add_argument(
@@ -249,201 +213,23 @@ def _parse_domain_id(value: str) -> int:
     return parsed
 
 
-def _load_runtime_dependencies(transport: str = "zenoh") -> tuple[Any, Any, Any, Any]:
+def _load_runtime_dependencies() -> tuple[Any, Any, Any]:
+    """Return rclpy, sensor_msgs.msg and std_msgs.msg; also check aiortc."""
     errors: list[str] = []
     modules: dict[str, Any] = {}
-    # install_hint is used only for pip-installable packages;
-    # ROS packages (rclpy, sensor_msgs) have None as hint.
-    transport_dependency = (
-        ("aiortc", "-r bridge/requirements-webrtc.txt")
-        if transport == "webrtc"
-        else ("zenoh", "zenoh")
-    )
-    dependencies = [
-        transport_dependency,
-        ("rclpy", None),
-        ("sensor_msgs.msg", None),
-        ("std_msgs.msg", None),
-    ]
-
-    for module_name, install_name in dependencies:
+    for module_name in ("aiortc", "rclpy", "sensor_msgs.msg", "std_msgs.msg"):
         try:
             modules[module_name] = importlib.import_module(module_name)
         except ImportError as exc:
-            if install_name is not None:
-                errors.append(
-                    f"- missing dependency {module_name!r}: "
-                    f"`python3 -m pip install {install_name}` (import error: {exc})"
-                )
-            else:
-                errors.append(
-                    f"- missing dependency {module_name!r}: "
-                    f"install your ROS 2 distro and source setup.bash (import error: {exc})"
-                )
-
+            hint = (
+                "`python3 -m pip install -r bridge/requirements.txt`"
+                if module_name == "aiortc"
+                else "install your ROS 2 distro and source setup.bash"
+            )
+            errors.append(f"- missing dependency {module_name!r}: {hint} ({exc})")
     if errors:
-        errors.append(
-            "For ROS2 packages (`rclpy`, `sensor_msgs`), install your ROS2 distro and source setup.bash."
-        )
         raise RuntimeDependencyError("\n".join(errors))
-
-    return (
-        modules[transport_dependency[0]],
-        modules["rclpy"],
-        modules["sensor_msgs.msg"],
-        modules["std_msgs.msg"],
-    )
-
-
-def _build_message_type_map(sensor_msgs_msg: Any, std_msgs_msg: Any) -> dict[str, Any]:
-    result: dict[str, Any] = {}
-    for ros_message_type, class_name in SENSOR_MESSAGE_CLASS_NAMES.items():
-        if ros_message_type.startswith("std_msgs/"):
-            module = std_msgs_msg
-        else:
-            module = sensor_msgs_msg
-        message_class = getattr(module, class_name, None)
-        if message_class is None:
-            raise RuntimeDependencyError(
-                f"{ros_message_type}.{class_name} is missing. Verify ROS2 message packages."
-            )
-        result[ros_message_type] = message_class
-    return result
-
-
-def _set_ros_time_from_ms(stamp: Any, timestamp_ms: int) -> None:
-    stamp.sec = int(timestamp_ms // 1000)
-    stamp.nanosec = int(timestamp_ms % 1000) * 1_000_000
-
-
-def _assign_ros_fields(
-    target: Any, values: Mapping[str, Any], *, path: str = "$"
-) -> None:
-    for key, value in values.items():
-        if key == "stamp_ms":
-            if not isinstance(value, int):
-                raise TypeError(
-                    f"{path}.stamp_ms must be int, got {type(value).__name__}"
-                )
-            if hasattr(target, "stamp"):
-                _set_ros_time_from_ms(target.stamp, value)
-                continue
-            if hasattr(target, "sec") and hasattr(target, "nanosec"):
-                _set_ros_time_from_ms(target, value)
-                continue
-            raise AttributeError(
-                f"{path}: cannot map stamp_ms to {target.__class__.__name__}"
-            )
-
-        if not hasattr(target, key):
-            raise AttributeError(
-                f"{path}: field {key!r} not found in {target.__class__.__name__}"
-            )
-
-        current = getattr(target, key)
-        if isinstance(value, Mapping):
-            _assign_ros_fields(current, value, path=f"{path}.{key}")
-            continue
-        if isinstance(value, bytes):
-            # rclpy takes a uint8[] array as is, without per-element checks.
-            value = array.array("B", value)
-        setattr(target, key, value)
-
-
-def _extract_zenoh_payload(sample: Any) -> Any:
-    payload = getattr(sample, "payload", sample)
-    if isinstance(payload, memoryview):
-        return payload.tobytes()
-    for method_name in ("to_bytes", "to_byte_array"):
-        method = getattr(payload, method_name, None)
-        if callable(method):
-            return method()
-    return payload
-
-
-def _open_zenoh_session(zenoh: Any, endpoint: str) -> Any:
-    config_cls = getattr(zenoh, "Config", None)
-    if callable(config_cls):
-        config = config_cls()
-        insert_json5 = getattr(config, "insert_json5", None)
-        if callable(insert_json5):
-            insert_json5("connect/endpoints", f'["{endpoint}"]')
-        return zenoh.open(config)
-
-    try:
-        return zenoh.open(endpoint)
-    except TypeError:
-        return zenoh.open()
-
-
-class _RosPublisherAdapter:
-    def __init__(self, publisher: Any, message_class: Any) -> None:
-        self._publisher = publisher
-        self._message_class = message_class
-
-    def publish(self, message: Mapping[str, Any]) -> None:
-        ros_message = self._message_class()
-        _assign_ros_fields(ros_message, message)
-        self._publisher.publish(ros_message)
-
-
-class _RosPublisherFactoryAdapter:
-    def __init__(
-        self,
-        node: Any,
-        message_type_map: Mapping[str, Any],
-        queue_size: int,
-        default_qos: str,
-        rclpy_qos: Any | None,
-    ) -> None:
-        self._node = node
-        self._message_type_map = dict(message_type_map)
-        self._queue_size = queue_size
-        self._default_qos = default_qos
-        self._rclpy_qos = rclpy_qos
-
-    def create_publisher(
-        self,
-        topic: str,
-        message_type: str,
-        *,
-        qos_profile: str | None = None,
-        queue_size: int | None = None,
-    ) -> _RosPublisherAdapter:
-        message_class = self._message_type_map.get(message_type)
-        if message_class is None:
-            raise ValueError(f"Unsupported ROS message type: {message_type}")
-        requested_qos = (qos_profile or self._default_qos).strip().lower()
-        requested_queue_size = queue_size or self._queue_size
-        if requested_queue_size <= 0:
-            raise ValueError("queue_size must be > 0")
-        qos_obj = _build_ros_qos_profile(
-            self._rclpy_qos, requested_qos, requested_queue_size
-        )
-        publisher = self._node.create_publisher(message_class, topic, qos_obj)
-        return _RosPublisherAdapter(publisher, message_class)
-
-
-class _ZenohSubscriberAdapter:
-    def __init__(self, session: Any) -> None:
-        self._session = session
-        self._handles: list[Any] = []
-
-    def subscribe(self, topic: str, callback: Any) -> None:
-        handle = self._session.declare_subscriber(
-            topic, lambda sample: callback(_extract_zenoh_payload(sample))
-        )
-        self._handles.append(handle)
-
-    def start(self) -> None:
-        """Zenoh delivers as soon as a subscription is declared."""
-
-    def close(self) -> None:
-        for handle in self._handles:
-            undeclare = getattr(handle, "undeclare", None)
-            if callable(undeclare):
-                undeclare()
-        self._handles.clear()
+    return modules["rclpy"], modules["sensor_msgs.msg"], modules["std_msgs.msg"]
 
 
 def _webrtc_ice_servers(
@@ -474,29 +260,31 @@ def _print_qr(text: str) -> None:
         LOGGER.warning("Could not draw the QR code; open the link instead.")
 
 
-def _create_local_subscriber(args: argparse.Namespace) -> LocalWebRtcSubscriber:
+def _create_local_receiver(
+    args: argparse.Namespace, node: BridgeNode
+) -> LocalWebRtcReceiver:
     key = args.key or generate_key()
-    subscriber = LocalWebRtcSubscriber(
-        args.binding,
+    receiver = LocalWebRtcReceiver(
+        node.handle,
         key,
+        on_disconnect=node.release,
         host=args.signal_host,
         port=args.signal_port,
         allow_origin=args.allow_origin,
         ice_servers=_webrtc_ice_servers(args, ()),
         logger=LOGGER,
-        joy_timeout_s=args.joy_timeout,
     )
     if args.signal_host in ("0.0.0.0", "::"):
         addresses = lan_addresses() or ["127.0.0.1"]
         LOGGER.warning(
             "Signaling listens on every interface, port %d: anyone on this "
             "network can reach it, but needs the key to connect.",
-            subscriber.port,
+            receiver.port,
         )
     else:
         addresses = [args.signal_host]
     urls = [
-        f"http://[{a}]:{subscriber.port}" if ":" in a else f"http://{a}:{subscriber.port}"
+        f"http://[{a}]:{receiver.port}" if ":" in a else f"http://{a}:{receiver.port}"
         for a in addresses
     ]
     # Printed, never logged: the key lets its holder publish to the topics.
@@ -515,12 +303,12 @@ def _create_local_subscriber(args: argparse.Namespace) -> LocalWebRtcSubscriber:
             file=sys.stderr,
         )
     sys.stderr.flush()
-    return subscriber
+    return receiver
 
 
-def _create_webrtc_subscriber(args: argparse.Namespace) -> WebRtcSubscriber:
+def _create_receiver(args: argparse.Namespace, node: BridgeNode) -> WebRtcReceiver:
     if not args.signaling_url:
-        return _create_local_subscriber(args)
+        return _create_local_receiver(args, node)
     pairing_code = args.room or generate_pairing_code()
     room, secret = parse_pairing_code(pairing_code)
     base_url = args.signaling_url.rstrip("/")
@@ -533,13 +321,13 @@ def _create_webrtc_subscriber(args: argparse.Namespace) -> WebRtcSubscriber:
         file=sys.stderr,
         flush=True,
     )
-    return RelayWebRtcSubscriber(
-        args.binding,
+    return RelayWebRtcReceiver(
+        node.handle,
         SignalingClient(base_url, pairing_code),
+        on_disconnect=node.release,
         ice_servers=ice_servers,
         poll_interval_s=args.poll_interval,
         logger=LOGGER,
-        joy_timeout_s=args.joy_timeout,
     )
 
 
@@ -550,85 +338,55 @@ def _configure_logging(level: str) -> None:
     )
 
 
-def _load_rclpy_qos_module() -> Any | None:
-    try:
-        return importlib.import_module("rclpy.qos")
-    except ImportError:
-        LOGGER.warning(
-            "rclpy.qos is not available; falling back to integer queue depth publishers."
-        )
-        return None
-
-
-def _build_ros_qos_profile(
-    rclpy_qos: Any | None, qos_profile: str, queue_size: int
-) -> Any:
-    if rclpy_qos is None:
-        return queue_size
-
-    qos_profile_cls = getattr(rclpy_qos, "QoSProfile", None)
-    reliability_policy = getattr(rclpy_qos, "ReliabilityPolicy", None)
-    if qos_profile_cls is None or reliability_policy is None:
-        return queue_size
-
-    profile = qos_profile_cls(depth=queue_size)
-    if qos_profile == "reliable":
-        profile.reliability = reliability_policy.RELIABLE
-    else:
-        profile.reliability = reliability_policy.BEST_EFFORT
-    return profile
-
-
 def run(argv: Sequence[str] | None = None) -> int:
     parser = build_parser()
     args = parser.parse_args(argv)
     if args.queue_size <= 0:
         parser.error("--queue-size must be > 0")
 
-    # Resolve --all / --binding: mutually exclusive, at least one required.
-    if args.all_streams and args.binding:
-        parser.error("--all and --binding are mutually exclusive")
-    if args.all_streams:
-        args.binding = [_default_binding(s) for s in ALL_STREAMS]
-    if not args.binding:
-        parser.error("one of --all or --binding is required")
+    topics = dict(DEFAULT_TOPICS)
+    if args.only:
+        topics = {stream: topics[stream] for stream in args.only}
+    for stream, topic in args.topic or ():
+        if stream not in topics:
+            parser.error(f"--topic {stream}=... but --only leaves {stream} out")
+        topics[stream] = topic
 
-    if args.transport == "webrtc":
-        for name in ("signaling_url", "app_url"):
-            url = getattr(args, name)
-            if url and not url.startswith(("http://", "https://")):
-                flag = "--" + name.replace("_", "-")
-                parser.error(f"{flag} must start with http:// or https://")
-        if args.signaling_url:
-            args.room = args.room or os.environ.get("ROS2MOBILE_ROOM") or None
-            if args.room is not None:
-                try:
-                    parse_pairing_code(args.room)
-                except ValueError as exc:
-                    parser.error(f"--room: {exc}")
-        else:
-            if args.room:
-                parser.error("--room is for relay mode; it needs --signaling-url")
-            args.key = args.key or os.environ.get("ROS2MOBILE_KEY") or None
-            if args.key is not None and not SECRET_PATTERN.fullmatch(args.key):
-                parser.error("--key must be 26-128 letters and digits")
-            if not 0 <= args.signal_port <= 65535:
-                parser.error("--signal-port must be 0-65535")
-        args.turn_credential = args.turn_credential or os.environ.get(
-            "ROS2MOBILE_TURN_CREDENTIAL"
-        )
-        if args.turn_url:
-            if not args.turn_url.startswith(("turn:", "turns:")):
-                parser.error("--turn-url must start with turn: or turns:")
-            if not args.turn_username or not args.turn_credential:
-                parser.error(
-                    "--turn-url requires --turn-username and --turn-credential "
-                    "(or ROS2MOBILE_TURN_CREDENTIAL)"
-                )
-        if args.poll_interval < 1:
-            parser.error("--poll-interval must be at least 1")
-        if not (math.isfinite(args.joy_timeout) and args.joy_timeout >= 0):
-            parser.error("--joy-timeout must be 0 or more seconds")
+    for name in ("signaling_url", "app_url"):
+        url = getattr(args, name)
+        if url and not url.startswith(("http://", "https://")):
+            flag = "--" + name.replace("_", "-")
+            parser.error(f"{flag} must start with http:// or https://")
+    if args.signaling_url:
+        args.room = args.room or os.environ.get("ROS2MOBILE_ROOM") or None
+        if args.room is not None:
+            try:
+                parse_pairing_code(args.room)
+            except ValueError as exc:
+                parser.error(f"--room: {exc}")
+    else:
+        if args.room:
+            parser.error("--room is for relay mode; it needs --signaling-url")
+        args.key = args.key or os.environ.get("ROS2MOBILE_KEY") or None
+        if args.key is not None and not SECRET_PATTERN.fullmatch(args.key):
+            parser.error("--key must be 26-128 letters and digits")
+        if not 0 <= args.signal_port <= 65535:
+            parser.error("--signal-port must be 0-65535")
+    args.turn_credential = args.turn_credential or os.environ.get(
+        "ROS2MOBILE_TURN_CREDENTIAL"
+    )
+    if args.turn_url:
+        if not args.turn_url.startswith(("turn:", "turns:")):
+            parser.error("--turn-url must start with turn: or turns:")
+        if not args.turn_username or not args.turn_credential:
+            parser.error(
+                "--turn-url requires --turn-username and --turn-credential "
+                "(or ROS2MOBILE_TURN_CREDENTIAL)"
+            )
+    if args.poll_interval < 1:
+        parser.error("--poll-interval must be at least 1")
+    if not (math.isfinite(args.joy_timeout) and args.joy_timeout >= 0):
+        parser.error("--joy-timeout must be 0 or more seconds")
 
     _configure_logging(args.log_level)
 
@@ -637,18 +395,15 @@ def run(argv: Sequence[str] | None = None) -> int:
         LOGGER.info("Using ROS_DOMAIN_ID=%d", args.ros_domain_id)
 
     try:
-        transport_module, rclpy, sensor_msgs_msg, std_msgs_msg = (
-            _load_runtime_dependencies(args.transport)
-        )
-        message_type_map = _build_message_type_map(sensor_msgs_msg, std_msgs_msg)
-        rclpy_qos = _load_rclpy_qos_module()
-    except RuntimeDependencyError as exc:
+        rclpy, sensor_msgs_msg, std_msgs_msg = _load_runtime_dependencies()
+        message_type_map = build_message_type_map(sensor_msgs_msg, std_msgs_msg)
+        rclpy_qos = load_rclpy_qos_module()
+    except RuntimeError as exc:
         LOGGER.error("%s", exc)
         return 2
 
     ros_node: Any | None = None
-    session: Any | None = None
-    subscriber: _ZenohSubscriberAdapter | WebRtcSubscriber | None = None
+    receiver: WebRtcReceiver | None = None
     external_shutdown_exception: type[BaseException] | None = None
 
     try:
@@ -661,36 +416,23 @@ def run(argv: Sequence[str] | None = None) -> int:
         except ImportError:
             external_shutdown_exception = None
         ros_node = rclpy.create_node(args.ros_node_name)
-        if args.transport == "webrtc":
-            subscriber = _create_webrtc_subscriber(args)
-        else:
-            session = _open_zenoh_session(transport_module, args.zenoh_endpoint)
-            subscriber = _ZenohSubscriberAdapter(session)
-        publisher_factory = _RosPublisherFactoryAdapter(
-            ros_node,
-            message_type_map,
-            args.queue_size,
-            args.default_qos,
-            rclpy_qos,
-        )
-
-        bridge_node = BridgeNode(
-            subscriber,
-            publisher_factory,
-            args.binding,
-            on_error=lambda topic, exc, raw: LOGGER.error(
-                "Bridge callback error topic=%s payload_type=%s error=%s",
-                topic,
-                type(raw).__name__,
-                exc,
+        node = BridgeNode(
+            RosPublisherFactoryAdapter(
+                ros_node,
+                message_type_map,
+                args.queue_size,
+                args.default_qos,
+                rclpy_qos,
             ),
-            logger=LOGGER,
+            topics,
             default_qos_profile=args.default_qos,
             default_queue_size=args.queue_size,
+            joy_timeout_s=args.joy_timeout,
+            logger=LOGGER,
         )
-        bridge_node.start()
-        subscriber.start()
-        LOGGER.info("Bridge started with %d binding(s)", len(args.binding))
+        receiver = _create_receiver(args, node)
+        receiver.start()
+        LOGGER.info("Bridge started with %d stream(s)", len(topics))
         rclpy.spin(ros_node)
         return 0
     except KeyboardInterrupt:
@@ -705,12 +447,8 @@ def run(argv: Sequence[str] | None = None) -> int:
         LOGGER.exception("Bridge runtime failed")
         return 1
     finally:
-        if subscriber is not None:
-            subscriber.close()
-        if session is not None:
-            close = getattr(session, "close", None)
-            if callable(close):
-                close()
+        if receiver is not None:
+            receiver.close()
         if ros_node is not None:
             destroy_node = getattr(ros_node, "destroy_node", None)
             if callable(destroy_node):

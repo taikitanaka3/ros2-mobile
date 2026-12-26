@@ -8,11 +8,10 @@ import pytest
 from bridge.local_signaling import (
     MAX_BODY_BYTES,
     MAX_FAILURES_PER_WINDOW,
-    LocalWebRtcSubscriber,
+    LocalWebRtcReceiver,
     RateLimiter,
     generate_key,
 )
-from bridge.node import StreamBinding
 from bridge.webrtc import sign_sdp, verify_sdp
 
 KEY = generate_key()
@@ -22,17 +21,17 @@ OPENER = urllib.request.build_opener(urllib.request.ProxyHandler({}))
 
 @pytest.fixture
 def server(monkeypatch: pytest.MonkeyPatch) -> Any:
-    subscriber = LocalWebRtcSubscriber(
-        [StreamBinding("joy", "joy", "/joy")], KEY, host="127.0.0.1", port=0
+    receiver = LocalWebRtcReceiver(
+        lambda stream, payload: None, KEY, host="127.0.0.1", port=0
     )
 
     async def answer(sdp: str) -> str:
         return "v=0\r\nanswer"
 
-    monkeypatch.setattr(subscriber, "_create_answer", answer)
-    subscriber.start()
-    yield subscriber
-    subscriber.close()
+    monkeypatch.setattr(receiver, "_create_answer", answer)
+    receiver.start()
+    yield receiver
+    receiver.close()
 
 
 def _call(server: Any, path: str, body: Any = None, method: str | None = None) -> Any:
@@ -104,4 +103,4 @@ def test_rate_window_resets() -> None:
 
 def test_short_key_is_rejected() -> None:
     with pytest.raises(ValueError):
-        LocalWebRtcSubscriber([], "short", host="127.0.0.1", port=0)
+        LocalWebRtcReceiver(lambda stream, payload: None, "short", host="127.0.0.1", port=0)

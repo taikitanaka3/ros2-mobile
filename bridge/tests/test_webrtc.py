@@ -7,10 +7,10 @@ from typing import Any
 import pytest
 from fakes import FakePublisherFactory
 
-from bridge.node import BridgeNode, StreamBinding
+from bridge.node import BridgeNode
 from bridge.webrtc import (
     ROOM_PATTERN,
-    RelayWebRtcSubscriber,
+    RelayWebRtcReceiver,
     SignalingClient,
     generate_pairing_code,
     parse_pairing_code,
@@ -19,22 +19,23 @@ from bridge.webrtc import (
 )
 
 
-def _start_bridge() -> tuple[RelayWebRtcSubscriber, FakePublisherFactory]:
-    bindings = [StreamBinding("joy", "custom/key", "/joy")]
-    subscriber = RelayWebRtcSubscriber(
-        bindings, SignalingClient("http://localhost:1", generate_pairing_code())
-    )
+def _start_bridge() -> tuple[RelayWebRtcReceiver, FakePublisherFactory]:
     factory = FakePublisherFactory()
-    BridgeNode(subscriber, factory, bindings).start()
-    return subscriber, factory
+    node = BridgeNode(factory, {"joy": "/joy"})
+    receiver = RelayWebRtcReceiver(
+        node.handle,
+        SignalingClient("http://localhost:1", generate_pairing_code()),
+        on_disconnect=node.release,
+    )
+    return receiver, factory
 
 
-def test_message_reaches_the_bound_ros_publisher() -> None:
-    subscriber, factory = _start_bridge()
-    payload = {"timestamp_ms": 1, "frame_id": "android_joy", "axes": [0, 1]}
+def test_message_reaches_the_ros_publisher() -> None:
+    receiver, factory = _start_bridge()
+    payload = {"timestamp_ms": 1, "frame_id": "web_joy", "axes": [0, 1]}
 
-    subscriber.dispatch(json.dumps({"stream": "joy", "payload": payload}))
-    subscriber.dispatch(json.dumps({"stream": "joy", "payload": payload}).encode())
+    receiver.dispatch(json.dumps({"stream": "joy", "payload": payload}))
+    receiver.dispatch(json.dumps({"stream": "joy", "payload": payload}).encode())
 
     messages = factory.publishers["/joy"].messages
     assert len(messages) == 2
@@ -54,10 +55,10 @@ def test_message_reaches_the_bound_ros_publisher() -> None:
         b"\xff\xfe\x00",
     ],
 )
-def test_bad_or_unbound_messages_are_ignored(message: Any) -> None:
-    subscriber, factory = _start_bridge()
+def test_bad_or_disabled_messages_are_ignored(message: Any) -> None:
+    receiver, factory = _start_bridge()
 
-    subscriber.dispatch(message)
+    receiver.dispatch(message)
 
     assert factory.publishers["/joy"].messages == []
 
@@ -117,27 +118,27 @@ def test_only_authentic_new_offers_are_accepted() -> None:
 
 
 def test_poll_interval_adapts_to_the_connection() -> None:
-    subscriber, _ = _start_bridge()
+    receiver, _ = _start_bridge()
 
-    subscriber._fast_until = 1000.0
-    assert subscriber.poll_interval(999.0) == 3.0
-    assert subscriber.poll_interval(1001.0) == 10.0
-    subscriber._set_connected(True)
-    assert subscriber.poll_interval(999.0) == 30.0
-    subscriber._set_connected(False)
+    receiver._fast_until = 1000.0
+    assert receiver.poll_interval(999.0) == 3.0
+    assert receiver.poll_interval(1001.0) == 10.0
+    receiver._set_connected(True)
+    assert receiver.poll_interval(999.0) == 30.0
+    receiver._set_connected(False)
     # A disconnect opens a new fast window.
-    assert subscriber.poll_interval(subscriber._fast_until - 299) == 3.0
+    assert receiver.poll_interval(receiver._fast_until - 299) == 3.0
 
 
 def test_disconnect_wakes_the_poll_loop() -> None:
-    subscriber, _ = _start_bridge()
+    receiver, _ = _start_bridge()
 
     async def run() -> None:
-        subscriber._wake = asyncio.Event()
-        subscriber._connected = True
-        pause = asyncio.ensure_future(subscriber._pause())
+        receiver._wake = asyncio.Event()
+        receiver._connected = True
+        pause = asyncio.ensure_future(receiver._pause())
         await asyncio.sleep(0)
-        subscriber._set_connected(False)
+        receiver._set_connected(False)
         await asyncio.wait_for(pause, timeout=1)
 
     asyncio.run(run())

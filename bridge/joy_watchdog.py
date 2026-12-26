@@ -16,7 +16,7 @@ import time
 from collections import deque
 from typing import Any, Callable, Mapping
 
-from .transform import MAX_TIMESTAMP_MS, validate_and_transform
+from .transform import MAX_TIMESTAMP_MS
 
 DEFAULT_JOY_TIMEOUT_S = 0.5
 # The wait grows to this many message intervals, so slow senders are not cut off.
@@ -43,13 +43,9 @@ class JoyWatchdog:
         self._stamp_ms = 0
 
     def feed(self, payload: Mapping[str, Any]) -> None:
-        """Take note of a payload that was just published."""
+        """Take note of a payload that was just published (so it is valid)."""
         if self._timeout_s <= 0:
             return
-        try:
-            validate_and_transform("joy", payload)
-        except Exception:  # whatever BridgeNode rejects, e.g. OverflowError
-            return  # it did not reach ROS
         now = time.monotonic()
         if self._last_time is not None:
             interval = now - self._last_time

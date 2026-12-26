@@ -1,3 +1,0 @@
-aiortc>=1.18,<2
-# Optional: shows the link as a QR code in the terminal.
-segno>=1.6,<2

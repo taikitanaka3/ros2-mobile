@@ -1,9 +1,9 @@
 # ros2mobile
 
-> Stream your Android phone's sensors to ROS 2 — in one command.
+> Stream your phone's sensors to ROS 2 — from the browser.
 
-- 10 sensors: IMU, GPS, Camera, Magnetometer, and more
-- Zero-config Zenoh transport over WiFi or USB
+- IMU, GPS, battery, cameras and an on-screen joystick
+- No app to install: WebRTC from the phone's browser
 - Live visualization with RViz 2 dashboard plugin
 
 [GitHub](https://github.com/taikitanaka3/ros2-mobile)

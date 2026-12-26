@@ -1,7 +1,7 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://example.local/contracts/joy.schema.json",
-  "title": "AndroidJoyPayload",
+  "title": "JoyPayload",
   "type": "object",
   "additionalProperties": false,
   "required": [

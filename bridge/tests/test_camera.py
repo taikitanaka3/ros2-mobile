@@ -3,7 +3,7 @@ from typing import Any
 
 from fakes import FakePublisherFactory
 
-from bridge.node import BridgeNode, StreamBinding
+from bridge.node import BridgeNode
 from bridge.transform import validate_and_transform
 
 DATA = b"\xff\xd8image-bytes\xff\xd9"
@@ -12,7 +12,7 @@ DATA = b"\xff\xd8image-bytes\xff\xd9"
 def _payload(encoding: str, **extra: Any) -> dict[str, Any]:
     return {
         "timestamp_ms": 1,
-        "frame_id": "android_camera",
+        "frame_id": "web_camera",
         "encoding": encoding,
         "width": 4,
         "height": 2,
@@ -21,19 +21,10 @@ def _payload(encoding: str, **extra: Any) -> dict[str, Any]:
     }
 
 
-class Subscriber:
-    def __init__(self) -> None:
-        self.callbacks: dict[str, Any] = {}
-
-    def subscribe(self, topic: str, callback: Any) -> None:
-        self.callbacks[topic] = callback
-
-
 def _bridge() -> tuple[Any, FakePublisherFactory]:
-    subscriber, factory = Subscriber(), FakePublisherFactory()
-    binding = StreamBinding("camera", "key", "/cam/image_raw")
-    BridgeNode(subscriber, factory, [binding]).start()
-    return subscriber.callbacks["key"], factory
+    factory = FakePublisherFactory()
+    node = BridgeNode(factory, {"camera": "/cam/image_raw"})
+    return lambda payload: node.handle("camera", payload), factory
 
 
 def test_jpeg_and_png_become_compressed_images() -> None:

@@ -1,49 +1,30 @@
 # ros2mobile
 
-Turn your Android phone into a ROS 2 sensor hub.
+Use a phone's browser as a ROS 2 sensor hub.
 
 ```
-  Android Phone              ROS 2 Host
- ┌──────────────┐      ┌─────────────────────┐
- │  ROS2Mobile  │      │   Zenoh Router      │
- │  (10 sensors)│─────▶│   Bridge Node       │──▶ ROS 2 Topics
- │              │Zenoh │   RViz 2 Plugin     │──▶ Visualization
- └──────────────┘      └─────────────────────┘
-       WiFi / USB              docker compose up
+  Phone browser                      ROS 2 Host
+ ┌───────────────┐             ┌─────────────────────┐
+ │ ROS2Mobile Web│───WebRTC───▶│   Bridge            │──▶ ROS 2 Topics
+ │               │             │   RViz 2 Plugin     │──▶ Visualization
+ └───────────────┘             └─────────────────────┘
+          same network (WiFi or USB tethering)
 ```
 
 ## Quick Start
 
+No app install: the phone opens your own ROS2Mobile Web deployment
+(`https://<app>`). On the host, with ROS 2 (tested with Jazzy):
+
 ```bash
 git clone https://github.com/taikitanaka3/ros2-mobile.git
-cd ros2mobile
-cp .env.example .env
-docker compose up
-```
-
-Install **ROS2Mobile** from Google Play, connect to your host, then start streaming.
-
-### WiFi
-
-Place the phone and host on the same network. In the app, set the endpoint to `udp/<host-ip>:7447`.
-
-### USB
-
-```bash
-adb reverse tcp:7447 tcp:7447
-```
-
-In the app, set the endpoint to `tcp/127.0.0.1:7447`. No shared WiFi needed.
-
-### Browser (WebRTC)
-
-No app install: the phone opens your own ROS2Mobile Web deployment
-(`https://<app>`). Signaling and data stay on the local network. On the host, with
-ROS 2 sourced:
-
-```bash
-pip install -r bridge/requirements-webrtc.txt
-python3 -m bridge --transport webrtc --app-url https://<app> --all
+cd ros2-mobile
+source /opt/ros/jazzy/setup.bash
+sudo apt install python3-venv
+python3 -m venv --system-site-packages .venv
+. .venv/bin/activate
+pip install -r bridge/requirements.txt
+python3 -m bridge --app-url https://<app>
 ```
 
 With the phone on the same network, scan the QR code (or open the printed link),
@@ -52,12 +33,11 @@ lets anyone on the network publish to your topics.
 
 For browsers without local network access, such as iOS Safari, add
 `--signaling-url https://<app>` to pair through the web app instead. All options
-are listed in the repository README.
+are listed in the [repository README](https://github.com/taikitanaka3/ros2-mobile#readme).
 
-Camera frames (JPEG/PNG, from either app) are published as
-`sensor_msgs/CompressedImage` on `.../image_raw/compressed`. This changed: they
-were previously declared as `Image` on `.../image_raw`. To see them in RViz,
-install `ros-jazzy-compressed-image-transport`.
+Camera frames (JPEG/PNG) are published as `sensor_msgs/CompressedImage` on
+`.../image_raw/compressed`. To see them in RViz, install
+`ros-jazzy-compressed-image-transport`.
 
 ### Verify
 

@@ -1,48 +1,28 @@
 # ros2mobile
 
-Stream your Android phone's sensors to ROS 2 in one command.
+Stream a phone's sensors to ROS 2 from the browser, over WebRTC.
 
 **[Documentation](https://taikitanaka3.github.io/ros2-mobile/)** | **[Privacy Policy](https://taikitanaka3.github.io/ros2-mobile/#/privacy-policy)**
 
 ```
-Android Phone ──Zenoh──▶ Bridge Node ──▶ ROS 2 Topics ──▶ RViz 2
+Web app (phone) ──WebRTC──▶ receive ──▶ parse ──▶ publish ──▶ ROS 2 topics ──▶ RViz 2
+                           └──────────────── bridge ─────────────┘
 ```
 
 ## Quick Start
 
+You need ROS 2 (tested with Jazzy) on the host, and your own deployment of
+ROS2Mobile Web (referred to below as `https://<app>`).
+
 ```bash
 git clone https://github.com/taikitanaka3/ros2-mobile.git
-cd ros2mobile
-cp .env.example .env
-docker compose up
-```
-
-Install the **ROS2Mobile** app from Google Play, enter your host IP and port `7447`, then start streaming.
-
-## Connection
-
-### WiFi
-
-Place the phone and the ROS 2 host on the same network. In the app, set the endpoint to `udp/<host-ip>:7447`.
-
-### USB
-
-```bash
-adb reverse tcp:7447 tcp:7447
-```
-
-In the app, set the endpoint to `tcp/127.0.0.1:7447`.
-
-## Web app (WebRTC)
-
-ROS2Mobile Web (your own deployment, referred to below as `https://<app>`) sends
-the sensors of a phone browser over WebRTC. It runs alongside the Zenoh path.
-The page is loaded from the internet; in the default local mode, signaling and
-sensor data stay on your network. With ROS 2 sourced on the host:
-
-```bash
-pip install -r bridge/requirements-webrtc.txt
-python3 -m bridge --transport webrtc --app-url https://<app> --all
+cd ros2-mobile
+source /opt/ros/jazzy/setup.bash
+sudo apt install python3-venv
+python3 -m venv --system-site-packages .venv   # keeps rclpy visible
+. .venv/bin/activate
+pip install -r bridge/requirements.txt
+python3 -m bridge --app-url https://<app>
 ```
 
 1. Put the phone and the host on the same network (WiFi or USB tethering; it
@@ -51,6 +31,12 @@ python3 -m bridge --transport webrtc --app-url https://<app> --all
    `https://<app>/?signal=http://<host-ip>:8787#key=<secret>` link. If several
    addresses are listed, use the one on the phone's network.
 3. Press **Connect**, and allow access to the local network when the browser asks.
+
+The page is loaded from the internet; in this default (local) mode, signaling and
+sensor data stay on your network. The sensor data is peer to peer over UDP, so a
+container needs host networking.
+
+## Local mode options
 
 The bridge listens for signaling on port 8787 of **every interface**, so anyone on
 the network can reach it. Offers without a valid HMAC of the key are rejected and
@@ -72,7 +58,37 @@ phone on USB can use `adb reverse tcp:8787 tcp:8787` with the bridge URL
 UDP, so the phone and host must still be IP-reachable. A USB cable alone, without
 WiFi or tethering, is not enough (aiortc offers no ICE-TCP candidates).
 
-### Joystick release
+## Streams and topics
+
+All streams are published by default. Use `--only STREAM` (repeatable) to publish
+some of them and `--topic STREAM=ROS_TOPIC` (repeatable) to rename one:
+
+```bash
+python3 -m bridge --only imu --only joy --topic joy=/joy
+```
+
+| `STREAM` | ROS 2 Message Type | Default Topic |
+|----------|--------------------|---------------|
+| `imu` | `sensor_msgs/Imu` | `/ros2mobile/imu` |
+| `gps` | `sensor_msgs/NavSatFix` | `/ros2mobile/gps` |
+| `camera` | `sensor_msgs/CompressedImage` (JPEG/PNG) | `/ros2mobile/camera/image_raw/compressed` |
+| `front_camera` | `sensor_msgs/CompressedImage` (JPEG/PNG) | `/ros2mobile/front_camera/image_raw/compressed` |
+| `battery` | `sensor_msgs/BatteryState` | `/ros2mobile/battery` |
+| `joy` | `sensor_msgs/Joy` | `/ros2mobile/joy` |
+| `magnetometer` | `sensor_msgs/MagneticField` | `/ros2mobile/magnetometer` |
+| `barometer` | `sensor_msgs/FluidPressure` | `/ros2mobile/barometer` |
+| `infrared` | `sensor_msgs/Range` | `/ros2mobile/infrared` |
+| `thermal` | `std_msgs/Float32` | `/ros2mobile/thermal` |
+
+The web app sends the first six. The bridge also accepts the others, in the
+format of [`bridge/schemas`](bridge/schemas).
+
+For camera topics, `--topic` sets the base name (`.../image_raw`): JPEG and PNG
+frames are published on `<base>/compressed` and raw encodings as `Image` on
+`<base>`. RViz needs `compressed_image_transport` to draw compressed frames
+(`sudo apt install ros-jazzy-compressed-image-transport`).
+
+## Joystick release
 
 A `Joy` consumer keeps acting on the last message, and the browser may not be able
 to send a final one (joystick turned off, browser killed, network lost). So if the
@@ -81,21 +97,20 @@ last joystick message had a stick or button held, the bridge publishes one neutr
 no joystick message arrives for `--joy-timeout` seconds (default 0.5; `0` turns
 the whole feature off). The wait is stretched to three times the recent message
 interval, up to 3 s, for slow joystick rates, and is 3 s until the rate is known.
-This applies to WebRTC only.
 
 This is a best-effort aid, not a safety stop: it does nothing if the bridge or its
 host stops, or if the neutral message is lost on the ROS side (the default QoS is
 best effort). The robot still needs its own command timeout, e.g. on `cmd_vel`,
 and an emergency stop.
 
-### Relay mode
+## Relay mode
 
 For browsers that do not allow a page to reach the local network (such as iOS
 Safari), signaling can go through the web app's API instead. Both the host and
 the phone then need internet access for the connection setup.
 
 ```bash
-python3 -m bridge --transport webrtc --signaling-url https://<app> --all
+python3 -m bridge --signaling-url https://<app>
 ```
 
 Open the printed `https://<app>/?room=<id>#key=<secret>` link, or paste the
@@ -110,7 +125,7 @@ pairing code `<id>.<secret>` in the web app's Relay mode.
 The host polls every 3 s for 5 minutes after start or disconnect, then every 10 s
 (about 8,700 requests a day), and every 30 s while connected (about 2,900 a day).
 
-### ICE options (both modes)
+## ICE options (both modes)
 
 | Option | Meaning |
 |--------|---------|
@@ -119,31 +134,7 @@ The host polls every 3 s for 5 minutes after start or disconnect, then every 10 
 | `--turn-url`, `--turn-username`, `--turn-credential` | Your own TURN server, e.g. coturn (credential also via `ROS2MOBILE_TURN_CREDENTIAL`) |
 
 Connecting across different networks needs relay mode and usually a TURN server
-you host yourself; none is provided. The Docker Compose setup above covers Zenoh
-only.
-
-## Supported Sensors
-
-| Sensor | ROS 2 Message Type | Default Topic |
-|--------|-------------------|---------------|
-| IMU | `sensor_msgs/Imu` | `/ros2mobile/imu` |
-| GPS | `sensor_msgs/NavSatFix` | `/ros2mobile/gps` |
-| Camera | `sensor_msgs/CompressedImage` (JPEG/PNG) | `/ros2mobile/camera/image_raw/compressed` |
-| Front Camera | `sensor_msgs/CompressedImage` (JPEG/PNG) | `/ros2mobile/front_camera/image_raw/compressed` |
-| Battery | `sensor_msgs/BatteryState` | `/ros2mobile/battery` |
-| Magnetometer | `sensor_msgs/MagneticField` | `/ros2mobile/magnetometer` |
-| Barometer | `sensor_msgs/FluidPressure` | `/ros2mobile/barometer` |
-| Joystick | `sensor_msgs/Joy` | `/ros2mobile/joy` |
-| Infrared | `sensor_msgs/Range` | `/ros2mobile/infrared` |
-| Thermal | `std_msgs/Float32` | `/ros2mobile/thermal` |
-
-**Behaviour change:** JPEG and PNG frames, from the Android app as well as the
-browser, are now published as `CompressedImage` on `<topic>/compressed` instead of
-`Image` on `<topic>`. Raw encodings are still published as `Image` on `<topic>`.
-The bundled RViz panels subscribe to both, and `android_dashboard.rviz` displays
-the compressed topics. RViz needs `compressed_image_transport` to draw them
-(`sudo apt install ros-jazzy-compressed-image-transport`). To display raw `Image`
-frames instead, set the Image display's topic back to `.../image_raw`.
+you host yourself; none is provided.
 
 ## License
 

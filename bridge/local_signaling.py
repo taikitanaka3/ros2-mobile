@@ -13,16 +13,15 @@ import socket
 import threading
 import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
-from typing import Any, Iterable
+from typing import Any, Callable
 
-from .joy_watchdog import DEFAULT_JOY_TIMEOUT_S
-from .node import StreamBinding
 from .webrtc import (
     SECRET_LENGTH,
     SECRET_PATTERN,
+    MessageHandler,
     OfferGuard,
     ReplayedOffer,
-    WebRtcSubscriber,
+    WebRtcReceiver,
     WrongKey,
     random_code,
     sign_sdp,
@@ -90,7 +89,7 @@ class RateLimiter:
 
 class _Server(ThreadingHTTPServer):
     daemon_threads = True
-    subscriber: "LocalWebRtcSubscriber"
+    receiver: "LocalWebRtcReceiver"
 
 
 class _Server6(_Server):
@@ -104,14 +103,14 @@ class _Handler(BaseHTTPRequestHandler):
     timeout = _SOCKET_TIMEOUT_S
 
     def log_message(self, format: str, *args: Any) -> None:
-        self.server.subscriber._logger.debug("HTTP " + format, *args)
+        self.server.receiver._logger.debug("HTTP " + format, *args)
 
     def _reply(
         self, status: int, body: Any = None, headers: dict[str, str] | None = None
     ) -> None:
         data = b"" if body is None else json.dumps(body).encode("utf-8")
         self.send_response(status)
-        allowed = self.server.subscriber.allow_origin
+        allowed = self.server.receiver.allow_origin
         if allowed == "*" or self.headers.get("Origin") == allowed:
             self.send_header("Access-Control-Allow-Origin", allowed)
             self.send_header("Access-Control-Allow-Methods", "POST, OPTIONS")
@@ -135,13 +134,13 @@ class _Handler(BaseHTTPRequestHandler):
         if self.path != "/offer":
             self._reply(404, {"error": "Not found"})
             return
-        status, body, headers = self.server.subscriber.handle_offer(
+        status, body, headers = self.server.receiver.handle_offer(
             self.client_address[0], self.headers.get("Content-Length"), self.rfile.read
         )
         self._reply(status, body, headers)
 
 
-class LocalWebRtcSubscriber(WebRtcSubscriber):
+class LocalWebRtcReceiver(WebRtcReceiver):
     """WebRTC source whose offers arrive on its own HTTP server.
 
     The port is bound on construction, so a port in use fails at startup.
@@ -149,23 +148,23 @@ class LocalWebRtcSubscriber(WebRtcSubscriber):
 
     def __init__(
         self,
-        bindings: Iterable[StreamBinding],
+        on_message: MessageHandler,
         key: str,
         *,
+        on_disconnect: Callable[[], None] = lambda: None,
         host: str = DEFAULT_SIGNAL_HOST,
         port: int = DEFAULT_SIGNAL_PORT,
         allow_origin: str = "*",
         ice_servers: Any = (),
         logger: logging.Logger | None = None,
-        joy_timeout_s: float = DEFAULT_JOY_TIMEOUT_S,
     ) -> None:
         if not SECRET_PATTERN.fullmatch(key):
             raise ValueError("key must be 26-128 letters and digits")
         super().__init__(
-            bindings,
+            on_message,
+            on_disconnect=on_disconnect,
             ice_servers=ice_servers,
             logger=logger,
-            joy_timeout_s=joy_timeout_s,
         )
         self.allow_origin = allow_origin
         self._key = key
@@ -175,7 +174,7 @@ class LocalWebRtcSubscriber(WebRtcSubscriber):
         self._offer_lock = threading.Lock()
         server_class = _Server6 if ":" in host else _Server
         self._server = server_class((host, port), _Handler)
-        self._server.subscriber = self
+        self._server.receiver = self
         self.port: int = self._server.server_address[1]
 
     async def serve(self) -> None:

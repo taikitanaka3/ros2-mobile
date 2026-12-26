@@ -1,1 +1,4 @@
-eclipse-zenoh>=1.7.0,<1.8
+# WebRTC receiver (ROS 2 packages such as rclpy come from your ROS distro).
+aiortc>=1.18,<2
+# Optional: shows the link as a QR code in the terminal.
+segno>=1.6,<2

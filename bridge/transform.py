@@ -143,7 +143,7 @@ def _transform_joy(payload: Mapping[str, Any]) -> dict[str, Any]:
 
 
 def _transform_magnetometer(payload: Mapping[str, Any]) -> dict[str, Any]:
-    """Convert Android magnetometer payload to ROS MagneticField."""
+    """Convert a magnetometer payload to ROS MagneticField."""
     validate_payload("magnetometer", payload)
     field = payload["magnetic_field_ut"]
     return {
@@ -158,7 +158,7 @@ def _transform_magnetometer(payload: Mapping[str, Any]) -> dict[str, Any]:
 
 
 def _transform_barometer(payload: Mapping[str, Any]) -> dict[str, Any]:
-    """Convert Android barometer payload to ROS FluidPressure."""
+    """Convert a barometer payload to ROS FluidPressure."""
     validate_payload("barometer", payload)
     return {
         "header": _header(payload),
@@ -168,7 +168,7 @@ def _transform_barometer(payload: Mapping[str, Any]) -> dict[str, Any]:
 
 
 def _transform_infrared(payload: Mapping[str, Any]) -> dict[str, Any]:
-    """Convert Android infrared/proximity payload to ROS Range."""
+    """Convert an infrared/proximity payload to ROS Range."""
     validate_payload("infrared", payload)
     return {
         "header": _header(payload),
@@ -181,9 +181,9 @@ def _transform_infrared(payload: Mapping[str, Any]) -> dict[str, Any]:
 
 
 def _transform_thermal(payload: Mapping[str, Any]) -> dict[str, Any]:
-    """Convert Android device-temperature payload to ROS Float32.
+    """Convert a device-temperature payload to ROS Float32.
 
-    Android reports CPU/battery temperature as a simple scalar — not a
+    Device (CPU/battery) temperature is a simple scalar — not a
     thermal-camera reading — so we use std_msgs/Float32 (just ``data``)
     instead of sensor_msgs/Temperature.
     """

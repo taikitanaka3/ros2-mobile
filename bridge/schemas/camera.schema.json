@@ -1,7 +1,7 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://example.local/contracts/camera.schema.json",
-  "title": "AndroidCameraPayload",
+  "title": "CameraPayload",
   "type": "object",
   "additionalProperties": false,
   "required": [
