@@ -8,22 +8,6 @@ from ros2mobile_bridge.node import DEFAULT_TOPICS, ROS_MESSAGE_TYPES, BridgeNode
 @pytest.mark.parametrize(
     "argv",
     [
-        ["--transport", "webrtc"],
-        ["--transport=zenoh"],
-        ["--zenoh-endpoint", "tcp/127.0.0.1:7447"],
-        ["--binding", "imu"],
-        ["--all"],
-    ],
-)
-def test_removed_options_say_so(argv: list[str], capsys: pytest.CaptureFixture[str]) -> None:
-    with pytest.raises(SystemExit):
-        cli.run(argv)
-    assert "was removed" in capsys.readouterr().err
-
-
-@pytest.mark.parametrize(
-    "argv",
-    [
         ["--only", "lidar"],
         ["--topic", "joy"],
         ["--topic", "lidar=/scan"],

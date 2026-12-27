@@ -48,17 +48,6 @@ _OUTPUT_OPTIONS = {
     "msg_path": "dds",
     "json_full_data": "json",
 }
-_REMOVED_OPTIONS = {
-    "--transport": "the bridge is WebRTC only; drop it",
-    "--zenoh-endpoint": "the bridge is WebRTC only; drop it",
-    "--binding": "use --only STREAM and --topic STREAM=ROS_TOPIC",
-    "--all": "all streams are the default; drop it",
-}
-
-
-class _Removed(argparse.Action):
-    def __call__(self, parser: Any, namespace: Any, values: Any, option: Any = None) -> None:
-        parser.error(f"{option} was removed: {_REMOVED_OPTIONS[option]}")
 
 
 def _parse_topic(value: str) -> tuple[str, str]:
@@ -73,8 +62,6 @@ def build_parser() -> argparse.ArgumentParser:
         prog="ros2mobile-bridge",
         description="Publishes sensor data from a web client (WebRTC) to ROS 2.",
     )
-    for option in _REMOVED_OPTIONS:
-        parser.add_argument(option, nargs="?", action=_Removed, help=argparse.SUPPRESS)
     output = parser.add_argument_group("output")
     output.add_argument(
         "--output",
