@@ -69,7 +69,10 @@ def dds_config(
         items = "".join(f"<Peer address={quoteattr(peer)}/>" for peer in peers)
         discovery = (
             f"<Discovery><Peers>{items}</Peers>"
-            "<ParticipantIndex>auto</ParticipantIndex></Discovery>"
+            "<ParticipantIndex>auto</ParticipantIndex>"
+            # Keep calling: by default a peer that starts later is given up on.
+            "<SPDPInterval>5s</SPDPInterval>"
+            "<InitialLocatorPruneDelay>inf</InitialLocatorPruneDelay></Discovery>"
         )
     if general or discovery:
         parts.append(_xml(general + discovery))

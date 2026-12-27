@@ -156,6 +156,11 @@ def test_user_configuration_comes_between_defaults_and_options() -> None:
     assert config.index("FragmentSize") < config.index("file:///mine.xml") < config.index("10.0.0.2")
 
 
+def test_a_peer_may_start_later() -> None:
+    config = dds_config(peers=["10.0.0.2"])
+    assert "<InitialLocatorPruneDelay>inf<" in config and "<SPDPInterval>5s<" in config
+
+
 def test_publishes_over_dds(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
     user = tmp_path / "cyclonedds.xml"
     user.write_text('<CycloneDDS><Domain Id="any"><Internal/></Domain></CycloneDDS>')
