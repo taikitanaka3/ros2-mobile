@@ -427,7 +427,7 @@ def _create_local_receiver(
         _print_qr(links[0])
     else:
         _tell(
-            "\nEnter these in the web client, Local mode (or pass --app-url for a link):\n"
+            "\nEnter these in the web client (or pass --app-url for a link):\n"
             f"  Bridge URL: {'  or  '.join(urls)}\n  Key: {key}\n"
         )
     return receiver

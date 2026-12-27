@@ -1,4 +1,4 @@
-"""Stand in for a web client: send "status" messages to a bridge in local mode.
+"""Stand in for a web client: send "status" messages to a bridge.
 
     python3 send.py http://<host-ip>:8787 <key>
 """
