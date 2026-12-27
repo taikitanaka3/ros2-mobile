@@ -71,6 +71,8 @@ with current aiortc); the bridge also drops messages over 1,000,000 characters.
 Malformed or invalid messages are dropped without a reply, as are streams the
 bridge was not started with.
 
+`axes` in `joy` are positive to the left and up, as in ROS.
+
 While a joystick stick or button is held, keep sending `joy` at a steady rate (at
 least 1 Hz). Otherwise the bridge publishes a neutral message on your behalf; see
 `--joy-timeout` in `ros2mobile-bridge --help`.
