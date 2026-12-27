@@ -90,16 +90,11 @@ def _transform_gps(payload: Mapping[str, Any]) -> dict[str, Any]:
 def _transform_battery(payload: Mapping[str, Any]) -> dict[str, Any]:
     validate_payload("battery", payload)
     status = payload["status"]
-    voltage = payload.get("voltage_v")
-    current = payload.get("current_a")
-    # A browser has neither; clients send 0 V for that, and then 0 A with it.
-    if voltage == 0:
-        voltage = current = None
     return {
         "header": header(payload),
         "percentage": float(payload["percentage"]),
-        "voltage": _measured(voltage),
-        "current": _measured(current),
+        "voltage": _measured(payload.get("voltage_v")),
+        "current": _measured(payload.get("current_a")),
         # sensor_msgs/BatteryState: NaN means not measured.
         "temperature": math.nan,
         "charge": math.nan,

@@ -41,8 +41,6 @@ def test_an_altitude_of_zero_is_sea_level() -> None:
     [
         (without(BATTERY, "voltage_v", "current_a"), None, None),
         ({**BATTERY, "voltage_v": None, "current_a": None}, None, None),
-        ({**BATTERY, "voltage_v": 0, "current_a": 0}, None, None),  # published page
-        ({**BATTERY, "voltage_v": 0, "current_a": -0.5}, None, None),
         ({**BATTERY, "voltage_v": 4.0, "current_a": 0}, 4.0, 0.0),
         ({**BATTERY, "voltage_v": None, "current_a": -0.5}, None, -0.5),
         (without(BATTERY, "current_a"), 4.0, None),
@@ -74,7 +72,7 @@ def test_json_writes_null_for_nan() -> None:
     try:
         node = BridgeNode(output, {"gps": "/gps", "battery": "/battery"})
         node.handle("gps", without(GPS, "altitude_m"))
-        node.handle("battery", {**BATTERY, "voltage_v": 0, "current_a": 0})
+        node.handle("battery", without(BATTERY, "voltage_v", "current_a"))
         output.write({"nested": [float("nan"), (float("-inf"), 1.5)], "data": b"ab"})
     finally:
         output.close()

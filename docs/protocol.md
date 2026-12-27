@@ -50,9 +50,8 @@ Each DataChannel message is one UTF-8 JSON object:
 `null`) instead of a made-up value; the bridge marks it in `sensor_msgs/Imu` with
 -1 as the first element of its covariance. Likewise `altitude_m` in `gps` and
 `voltage_v` and `current_a` in `battery` may be left out or `null`, and are
-published as NaN; a `voltage_v` of 0 counts as not measured for both. The bridge
-also sets the battery's temperature, charge and capacities, which no field
-carries, to NaN. `timestamp_ms` is milliseconds since
+published as NaN. The bridge also sets the battery's temperature, charge and
+capacities, which no field carries, to NaN. `timestamp_ms` is milliseconds since
 the Unix epoch. `qos_profile` and `queue_depth` are accepted and ignored.
 
 The channels are unordered, so the bridge drops a message whose time (with
