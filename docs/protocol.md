@@ -52,7 +52,7 @@ Each DataChannel message is one UTF-8 JSON object:
 `voltage_v` and `current_a` in `battery` may be left out or `null`, and are
 published as NaN. The bridge also sets the battery's temperature, charge and
 capacities, which no field carries, to NaN. `timestamp_ms` is milliseconds since
-the Unix epoch. `qos_profile` and `queue_depth` are accepted and ignored.
+the Unix epoch.
 
 The channels are unordered, so the bridge drops a message whose time (with
 `timestamp_offset_ms`) is older than one it already published on that stream and

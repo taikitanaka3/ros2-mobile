@@ -151,27 +151,6 @@ def test_allowed_origin_follows_the_app_url(argv: list[str], expected: str) -> N
         receiver._server.server_close()
 
 
-# -- QoS from the sender ----------------------------------------------------
-
-
-def test_messages_cannot_create_publishers() -> None:
-    factory = FakePublisherFactory()
-    node = BridgeNode(factory, {"joy": "/joy", "camera": "/cam"})
-    camera = {"timestamp_ms": 1, "frame_id": "c", "encoding": "jpeg", "width": 1,
-              "height": 1, "data_base64": "AAAAAAAA"}
-    joy = {"timestamp_ms": 1, "frame_id": "j", "axes": [0, 0]}
-    overrides = [{"queue_depth": i} for i in range(1, 500)] + [
-        {"qos_profile": "best_effort"},
-        {"qos_profile": 5, "queue_depth": "many"},  # ignored, not an error
-    ]
-    for override in overrides:
-        node.handle("joy", {**joy, **override})
-        node.handle("camera", {**camera, **override})
-
-    assert [c[2:] for c in factory.created] == [("reliable", 10)] * 2
-    assert [len(p.messages) for p in factory.publishers.values()] == [501, 501]
-
-
 # -- replayed offers --------------------------------------------------------
 
 

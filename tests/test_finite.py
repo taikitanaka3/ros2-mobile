@@ -47,8 +47,6 @@ STREAMS = ["imu", "gps", "battery", "camera", "joy", "magnetometer", "barometer"
 @pytest.mark.parametrize("stream", STREAMS)
 def test_every_number_must_be_finite(stream: str) -> None:
     valid = _sample({**load_schema(stream), "type": "object"})
-    valid.pop("qos_profile", None)
-    valid.pop("queue_depth", None)
     validate_and_transform(stream, valid)  # the sample itself is accepted
     paths = _numbers(valid)
     assert paths

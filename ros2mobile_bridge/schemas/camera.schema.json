@@ -29,12 +29,6 @@
       "minimum": -600000,
       "maximum": 600000
     },
-    "qos_profile": {
-      "description": "Accepted and ignored: QoS is set on the host."
-    },
-    "queue_depth": {
-      "description": "Accepted and ignored: QoS is set on the host."
-    },
     "encoding": {
       "type": "string",
       "enum": [

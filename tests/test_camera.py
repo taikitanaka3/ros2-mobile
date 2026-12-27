@@ -65,8 +65,7 @@ def test_the_host_sets_qos() -> None:
         default_queue_size=3,
     )
 
-    for overrides in ({}, {"qos_profile": "best_effort", "queue_depth": 10}):
-        node.handle("camera", _payload("jpeg", **overrides))
+    node.handle("camera", _payload("jpeg"))
 
     assert factory.created == [
         ("/cam/image_raw/compressed", "sensor_msgs/msg/CompressedImage", "reliable", 3)
