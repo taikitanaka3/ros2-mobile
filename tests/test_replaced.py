@@ -1,7 +1,9 @@
 """A replaced client is told so, to stop it from reconnecting and taking over again."""
 
 import asyncio
+import gc
 import json
+import weakref
 from typing import Any
 
 import pytest
@@ -95,6 +97,22 @@ def test_a_client_that_went_away_does_not_hold_up_the_next() -> None:
         new.channels["sensors"].send(LATE)
         await until(lambda: received)
         assert new.got == []
+
+    run(scenario)
+
+
+def test_a_closed_connection_is_freed() -> None:
+    async def scenario(receiver, old, new, received, released) -> None:
+        await old.connect(receiver)
+        host_side = weakref.ref(receiver._peer)
+        await old.peer.close()
+        await new.connect(receiver)
+
+        def freed() -> bool:
+            gc.collect()
+            return host_side() is None
+
+        await until(freed)
 
     run(scenario)
 

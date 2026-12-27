@@ -29,7 +29,6 @@ import time
 import urllib.error
 import urllib.parse
 import urllib.request
-import weakref
 from typing import Any, Callable, Mapping, Sequence
 
 LOGGER = logging.getLogger(__name__)
@@ -205,7 +204,7 @@ class WebRtcReceiver(abc.ABC):
         self._pending: Any = None  # answered, not connected yet
         self._closing: set[asyncio.Future[None]] = set()
         # connection -> its "sensors" channel
-        self._sensors: weakref.WeakKeyDictionary[Any, Any] = weakref.WeakKeyDictionary()
+        self._sensors: dict[Any, Any] = {}
         self._thread: threading.Thread | None = None
         self._loop: asyncio.AbstractEventLoop | None = None
         self._task: asyncio.Task[None] | None = None
@@ -377,6 +376,8 @@ class WebRtcReceiver(abc.ABC):
                 self._set_connected(peer.connectionState == "connected")
                 if peer.connectionState in ("failed", "closed"):
                     self._on_disconnect()
+            if peer.connectionState == "closed":
+                self._sensors.pop(peer, None)
             if peer.connectionState == "failed":
                 if peer is self._pending:
                     self._pending = None
