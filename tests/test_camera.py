@@ -50,8 +50,8 @@ def test_publishers_are_created_on_demand_per_type() -> None:
     send(_payload("rgb8"))
 
     assert factory.created == [
-        ("/cam/image_raw/compressed", "sensor_msgs/msg/CompressedImage", "best_effort", 10),
-        ("/cam/image_raw", "sensor_msgs/msg/Image", "best_effort", 10),
+        ("/cam/image_raw/compressed", "sensor_msgs/msg/CompressedImage", "reliable", 10),
+        ("/cam/image_raw", "sensor_msgs/msg/Image", "reliable", 10),
     ]
     assert [len(p.messages) for p in factory.publishers.values()] == [2, 1]
 

@@ -12,7 +12,7 @@ import urllib.parse
 from typing import Any, Sequence
 
 from .joy_watchdog import DEFAULT_JOY_TIMEOUT_S
-from .node import BridgeNode, DEFAULT_TOPICS
+from .node import BridgeNode, DEFAULT_QOS_PROFILE, DEFAULT_TOPICS
 from .local_signaling import (
     DEFAULT_SIGNAL_HOST,
     DEFAULT_SIGNAL_PORT,
@@ -241,9 +241,10 @@ def build_parser() -> argparse.ArgumentParser:
     )
     parser.add_argument(
         "--default-qos",
-        default="best_effort",
+        default=DEFAULT_QOS_PROFILE,
         choices=("best_effort", "reliable"),
-        help="ROS publisher reliability.",
+        help="ROS publisher reliability (default: %(default)s, which every "
+        "subscriber can receive).",
     )
     parser.add_argument(
         "--log-level",

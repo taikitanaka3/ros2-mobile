@@ -124,6 +124,7 @@ def test_missing_dependency_names_the_alternative(
 pytest.importorskip("cyclonedds")
 
 from cyclonedds.domain import DomainParticipant  # noqa: E402
+from cyclonedds.qos import Policy, Qos  # noqa: E402
 from cyclonedds.sub import DataReader  # noqa: E402
 from cyclonedds.topic import Topic  # noqa: E402
 
@@ -165,9 +166,12 @@ def test_publishes_over_dds(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> 
         reader_side = DomainParticipant(DOMAIN)
         name = "sensor_msgs/msg/CompressedImage"
         reader = DataReader(
-            reader_side, Topic(reader_side, "rt/c/compressed", types.cls(name))
+            reader_side,
+            Topic(reader_side, "rt/c/compressed", types.cls(name)),
+            # As ROS 2 nodes ask by default.
+            qos=Qos(Policy.Reliability.Reliable(0)),
         )
-        node = BridgeNode(output, {"camera": "/c"}, default_qos_profile="reliable", joy_timeout_s=0)
+        node = BridgeNode(output, {"camera": "/c"}, joy_timeout_s=0)
         received = []
         deadline = time.monotonic() + 10
         while not received and time.monotonic() < deadline:

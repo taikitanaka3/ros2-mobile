@@ -161,14 +161,14 @@ def test_messages_cannot_create_publishers() -> None:
               "height": 1, "data_base64": "AAAAAAAA"}
     joy = {"timestamp_ms": 1, "frame_id": "j", "axes": [0, 0]}
     overrides = [{"queue_depth": i} for i in range(1, 500)] + [
-        {"qos_profile": "reliable"},
+        {"qos_profile": "best_effort"},
         {"qos_profile": 5, "queue_depth": "many"},  # ignored, not an error
     ]
     for override in overrides:
         node.handle("joy", {**joy, **override})
         node.handle("camera", {**camera, **override})
 
-    assert [c[2:] for c in factory.created] == [("best_effort", 10)] * 2
+    assert [c[2:] for c in factory.created] == [("reliable", 10)] * 2
     assert [len(p.messages) for p in factory.publishers.values()] == [501, 501]
 
 

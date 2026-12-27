@@ -32,7 +32,9 @@ DEFAULT_TOPICS: Mapping[str, str] = {
     **{stream: f"/ros2mobile/{stream}" for stream in ROS_MESSAGE_TYPES},
     **{stream: f"/ros2mobile/{stream}/image_raw" for stream in CAMERA_STREAMS},
 }
-DEFAULT_QOS_PROFILE = "best_effort"
+# Reaches every subscriber: one that asks for reliable, the ROS default, gets
+# nothing from a best-effort publisher.
+DEFAULT_QOS_PROFILE = "reliable"
 DEFAULT_QUEUE_SIZE = 10
 # A sender chooses the names of its streams, so reports about them are limited.
 MAX_SKIPPED_REPORTS = 16
