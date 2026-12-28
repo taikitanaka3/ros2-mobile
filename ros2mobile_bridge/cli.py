@@ -243,7 +243,7 @@ def build_parser() -> argparse.ArgumentParser:
         "--ros-domain-id",
         type=_parse_domain_id,
         default=None,
-        help="Override ROS_DOMAIN_ID (0-255) before starting the bridge node.",
+        help="Override ROS_DOMAIN_ID (0-232) before starting the bridge node.",
     )
     return parser
 
@@ -254,8 +254,8 @@ def _parse_domain_id(value: str) -> int:
         parsed = int(stripped, 10)
     except ValueError:
         raise argparse.ArgumentTypeError("ROS domain id must be an integer")
-    if parsed < 0 or parsed > 255:
-        raise argparse.ArgumentTypeError("ROS domain id must be between 0 and 255")
+    if parsed < 0 or parsed > 232:
+        raise argparse.ArgumentTypeError("ROS domain id must be between 0 and 232")
     return parsed
 
 
