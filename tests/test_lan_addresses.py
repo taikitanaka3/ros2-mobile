@@ -43,6 +43,8 @@ WIFI = ("wlp2s0", "192.168.1.20")
         ("vmnet8", "172.16.5.1"),
         ("vEthernet (WSL)", "172.28.0.1"),
         ("podman0", "10.88.0.1"),
+        ("nordlynx", "10.5.0.2"),
+        ("cscotun0", "10.9.0.2"),
     ],
 )
 def test_virtual_networks_come_last(network, name, address) -> None:
