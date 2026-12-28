@@ -31,6 +31,9 @@ _FRAGMENTS = (
     "<General><FragmentSize>65000B</FragmentSize>"
     "<MaxMessageSize>65500B</MaxMessageSize></General>"
 )
+# Linux holds up to 208 KiB for a computer that has just vanished. With a send
+# buffer no larger than that, one camera image to it stops all publishing.
+_SEND_BUFFER = '<Internal><SocketSendBufferSize max="208KiB"/></Internal>'
 # More than that and Cyclone DDS does not start.
 _MAX_INTERFACES = 4
 _NAME = re.compile(r"[A-Za-z_]\w*", re.ASCII)
@@ -52,7 +55,7 @@ def dds_config(
 
     Our defaults, then the user's ``CYCLONEDDS_URI``, then the command line.
     """
-    parts = [_xml(_FRAGMENTS)]
+    parts = [_xml(_FRAGMENTS + _SEND_BUFFER)]
     if user:
         parts.append(user)
     general = discovery = ""
