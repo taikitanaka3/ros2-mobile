@@ -31,7 +31,7 @@ def test_a_change_is_told_once(monkeypatch, caplog) -> None:
     monkeypatch.setattr(dds_output, "lan_addresses", lambda: found)
     monkeypatch.setattr(dds_output, "ADDRESS_CHECK_S", 0.0)
     caplog.set_level(logging.WARNING)
-    output = dds_output.DdsOutput("address_change")
+    output = dds_output.DdsOutput("address_change", interface="127.0.0.1")
     try:
         output._stop.set()  # so that _wait returns at once
         output._wait()

@@ -81,7 +81,7 @@ def build_parser() -> argparse.ArgumentParser:
     network.add_argument(
         "--interface",
         metavar="NAME|IP",
-        help="dds: network interface to use (default: Cyclone DDS picks one).",
+        help="dds: network interface to use (default: all).",
     )
     network.add_argument(
         "--localhost-only",

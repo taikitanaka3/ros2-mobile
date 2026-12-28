@@ -156,6 +156,15 @@ def test_user_configuration_comes_between_defaults_and_options() -> None:
     assert config.index("FragmentSize") < config.index("file:///mine.xml") < config.index("10.0.0.2")
 
 
+def test_dds_uses_every_network_unless_told_which() -> None:
+    found = [f"10.0.{i}.1" for i in range(6)]
+    config = dds_config(addresses=found)
+    assert [address in config for address in found] == [True] * 4 + [False] * 2
+    assert found[0] not in dds_config(addresses=found, interface="wlan0")
+    assert found[0] not in dds_config(addresses=found, localhost_only=True)
+    assert found[0] not in dds_config(addresses=found, user="file:///mine.xml")
+
+
 def test_a_peer_may_start_later() -> None:
     config = dds_config(peers=["10.0.0.2"])
     assert "<InitialLocatorPruneDelay>inf<" in config and "<SPDPInterval>5s<" in config

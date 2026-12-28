@@ -31,6 +31,8 @@ _FRAGMENTS = (
     "<General><FragmentSize>65000B</FragmentSize>"
     "<MaxMessageSize>65500B</MaxMessageSize></General>"
 )
+# More than that and Cyclone DDS does not start.
+_MAX_INTERFACES = 4
 _NAME = re.compile(r"[A-Za-z_]\w*", re.ASCII)
 
 
@@ -44,6 +46,7 @@ def dds_config(
     interface: str | None = None,
     peers: Sequence[str] = (),
     user: str | None = None,
+    addresses: Sequence[str] = (),
 ) -> str:
     """Cyclone's comma-separated configuration list; later entries win.
 
@@ -58,6 +61,13 @@ def dds_config(
         # A ROS side limited to localhost looks for unicast peers, not multicast.
         peers.append("127.0.0.1")
         interface = "127.0.0.1"
+    if addresses and not interface and not user:
+        # As ROS 2 does: Cyclone alone picks one network, perhaps Docker's.
+        items = "".join(
+            f'<NetworkInterface address="{address}" presence_required="false"/>'
+            for address in addresses[:_MAX_INTERFACES]
+        )
+        general = f"<General><Interfaces>{items}</Interfaces></General>"
     if interface:
         attribute = "address" if interface[0].isdigit() else "name"
         multicast = ' multicast="true"' if localhost_only else ""
@@ -111,11 +121,13 @@ class DdsOutput(WaitingOutput):
         self.types = Types(distro, msg_paths)
         if domain_id is None:
             domain_id = int(os.environ.get("ROS_DOMAIN_ID") or 0)
+        addresses = lan_addresses()
         config = dds_config(
             localhost_only=localhost_only,
             interface=interface,
             peers=peers,
             user=os.environ.get("CYCLONEDDS_URI"),
+            addresses=addresses,
         )
         try:
             self._domain = Domain(domain_id, config)
@@ -142,7 +154,7 @@ class DdsOutput(WaitingOutput):
         )
         self._announce()
         # Cyclone DDS stays on the addresses it finds here.
-        self._addresses = None if localhost_only else set(lan_addresses())
+        self._addresses = None if localhost_only else set(addresses)
         self._next_check = 0.0
 
     def _wait(self) -> None:
