@@ -399,6 +399,8 @@ def _create_local_receiver(
         if problem is None:
             raise
         raise SignalingUnavailable(problem) from exc
+    # Nothing after the QR code: with it, that just fills a terminal of 24 lines.
+    LOGGER.info("Bridge started, output %s", args.output)
     if args.signal_host in ("0.0.0.0", "::"):
         addresses = lan_addresses()
         LOGGER.warning(
@@ -556,9 +558,6 @@ def run(argv: Sequence[str] | None = None) -> int:
         )
         receiver = _create_receiver(args, node)
         receiver.start()
-        LOGGER.info(
-            "Bridge started with %d stream(s), output %s", len(topics), args.output
-        )
         output.spin()
         return 0
     except KeyboardInterrupt:
